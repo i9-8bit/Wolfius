@@ -1,0 +1,66 @@
+apply plugin: 'com.android.application'
+
+android {
+    compileSdkVersion 25
+    buildToolsVersion "25.0.0"
+    defaultConfig {
+        applicationId "io.github.gohoski.wolfius"
+        minSdkVersion 3
+        targetSdkVersion 25
+        versionCode 1
+        versionName "0.1.0"
+        setProperty("archivesBaseName", "Wolfius-$versionName") //e.g. Wolfius-0.1.0-armeabi-release.apk
+        ndk {
+            abiFilters 'armeabi', 'armeabi-v7a', 'x86', 'x86_64'
+        }
+        externalNativeBuild {
+            ndkBuild {
+                targets "wolfssl", "pptp_vpn", "lwip"
+            }
+        }
+    }
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'armeabi', 'armeabi-v7a', 'x86', 'x86_64'
+            universalApk true
+        }
+    }
+    buildTypes {
+        release {
+            shrinkResources true // reduces apk size removing unused code
+            minifyEnabled true // increase performance optimizing dex files
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    externalNativeBuild {
+        ndkBuild {
+            path "src/main/jni/Android.mk"
+        }
+    }
+}
+
+dependencies {}
+
+tasks.whenTaskAdded { task ->
+    if (task.name.startsWith("externalNativeBuild")) {
+        task.doLast {
+            def buildType = task.name.contains("Release") ? "release" : "debug"
+            def srcDir = file("build/intermediates/ndkBuild/${buildType}/obj/local/")
+            if (srcDir.exists()) {
+                fileTree(dir: srcDir).matching {
+                    include '**/pptp_vpn'
+                    exclude '**/objs/**'
+                    exclude '**/objs-debug/**'
+                }.each { File file ->
+                    def targetFile = new File(file.parent, 'libpptp_vpn.so')
+                    if (targetFile.exists()) {
+                        targetFile.delete()
+                    }
+                    file.renameTo(targetFile)
+                }
+            }
+        }
+    }
+}

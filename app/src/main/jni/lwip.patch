@@ -1,0 +1,19 @@
+diff --git a/src/core/ipv4/ip4.c b/src/core/ipv4/ip4.c
+index b382e80..29c61ad 100644
+--- a/src/core/ipv4/ip4.c
++++ b/src/core/ipv4/ip4.c
+@@ -648,6 +648,14 @@ ip4_input(struct pbuf *p, struct netif *inp)
+     }
+   }
+ 
++  /* packet not for us? */
++  if (netif == NULL) {
++    /* If this is a TCP packet, pretend it's for this interface so we can intercept it! */
++    if (IPH_PROTO(iphdr) == IP_PROTO_TCP) {
++      netif = inp;
++    }
++  }
++
+   /* packet not for us? */
+   if (netif == NULL) {
+     /* packet not for us, route or discard */

@@ -1,0 +1,6 @@
+[submodule "app/src/main/jni/lwip"]
+	path = app/src/main/jni/lwip
+	url = https://github.com/lwip-tcpip/lwip.git
+[submodule "app/src/main/jni/wolfssl"]
+	path = app/src/main/jni/wolfssl
+	url = https://github.com/wolfSSL/wolfssl.git

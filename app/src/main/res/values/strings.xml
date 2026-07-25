@@ -1,0 +1,45 @@
+<resources>
+    <string name="app_name" translatable="false">Wolfius</string>
+    <string name="http_inst">To use the HTTP proxy method, please configure your device settings:\n\n<b>Option A: Wi-Fi Proxy</b>\n1. Go to <b>Wireless and networks</b> &gt; <b>Wi-Fi settings</b>\n2. Press the Menu button and select <b>Advanced</b>\n3. Configure the proxy settings:\nProxy: <b>127.0.0.1</b>\nPort: <b>7998</b>\n\n<b>Option B: APN settings</b> (if proxy is missing in Wi-Fi settings)\n<i>Requires an inserted SIM card</i>\n1. Go to <b>Wireless and networks</b> &gt; <b>Mobile networks</b> &gt; <b>Access Point Names</b>\n2. Tap your active APN (or press Menu &gt; <b>New APN</b>)\n3. Set Proxy to <b>127.0.0.1</b> and Port to <b>7998</b>\n4. Press the Menu button and select <b>Save</b></string>
+    <string name="method">Connection method</string>
+    <string name="settings">Settings</string>
+    <string name="on">ON</string>
+    <string name="off">OFF</string>
+    <string name="iptables">iptables redirection (root)</string>
+    <string name="iptables_">Recommended to use for Android 1.6–4.1. This method intercepts all system-wide traffic, but requires root privileges and a ROM with netfilter support.</string>
+    <string name="http">HTTP proxy</string>
+    <string name="http_">This method does not require root, but it will not be able to route most applications besides the browser. It also requires a working SIM on most devices. Recommended to use for Android &lt;4.0 only if you can\'t root your device.</string>
+    <string name="install_root_ca">Install root CA</string>
+    <string name="install_root_ca_">To ensure compatibility with all applications and to avoid pop-up windows asking you to trust each certificate, it is recommended that you install the root certificate authority. Root privileges are required to install the root CA. The device will also reboot. Do you want to install the root CA?</string>
+    <string name="reboot">Rebooting device for root CA installation…</string>
+    <string name="install_root_ca_success">Root CA installed successfully!</string>
+    <string name="install_root_ca_fail">Installation failed. Please verify that your device is rooted.</string>
+    <string name="installing_ca">Installing root CA…</string>
+    <string name="vpnservice">VpnService (Android 4.0+)</string>
+    <string name="vpnservice_">This method does not require root access and is recommended for use on devices running Android 4.0+. However, it might not work on budget devices due to the absence of the tun.ko module.</string>
+    <string name="write_protection">Write protection detected</string>
+    <string name="write_protection_">It appears your device has system write-protection active (such as HTC S-ON). The modified trust store could not be written to the system partition.\n\nA modified <b>cacerts.bks</b> file has been saved to your SD. Please copy <b>/sdcard/cacerts.bks</b> to your PC and install it manually to <b>/system/etc/security/cacerts.bks</b> using custom recovery and adb.</string>
+    <string name="pptp_vpn">PPTP VPN (root)</string>
+    <string name="pptp_vpn_">This method starts a local PPTP VPN server to intercept system traffic and requires root. Recommended to use for Android 1.6–3.2 if your ROM doesn\'t support netfilter.</string>
+    <string name="auto">Auto detect</string>
+    <string name="setup_inst">Setup instructions</string>
+    <string name="pptp_inst">To use the PPTP VPN method, please configure your device settings:\n1. Open VPN settings\n2. Click Add VPN &gt; Add PPTP VPN\n3. Set the VPN name to <b>Wolfius</b> and set the VPN server to <b>127.0.0.1</b>\n4. <b>Disable encryption</b>\n5. Go back and connect to the Wolfius server\nUse <b>any username/password</b> to connect to the VPN.</string>
+    <string name="service" translatable="false">Wolfius TLS Proxy</string>
+    <string name="service_active">Proxy service active</string>
+    <string name="service_desc">Running in background</string>
+    <string name="vpn_settings">VPN settings</string>
+    <string name="wireless_settings">Wireless settings</string>
+    <string name="disable_proxy">Please disable the proxy before changing settings.</string>
+    <string name="about">Wolfius is a local TLS proxy that transparently upgrades TLS 1.0 connections to modern TLS 1.3.\n▶ github.com/gohoski/Wolfius\n▶ t.me/AppDataApps\n\nCopyright © 2026 AppData 174\n\nWolfius incorporates third-party software: wolfSSL, licensed under GNU GPLv3, and lwIP, licensed under the 3-Clause BSD License.\nWolfius is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.\nThis program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.\nYou should have received a copy of the GNU General Public License along with this program. If not, you can read it locally by clicking the button below, or see gnu.org/licenses.\n\nThe 3-Clause BSD License of the lwIP project is provided below.</string>
+    <string name="vpn_denied">VPN permission denied</string>
+    <string name="welcome_">Wolfius is a local TLS proxy that transparently upgrades legacy TLS 1.0 connections to modern TLS 1.3, restoring access to the modern Internet on Android 1.5+.\n\nTo get started, Wolfius needs to run a quick test to determine the optimal settings for your device. Root privileges are recommended, although they aren\'t explicitly required.\n\nHit Next to continue.</string>
+    <string name="welcome">Welcome to Wolfius!</string>
+    <string name="next">Next</string>
+    <string name="skip">Skip</string>
+    <string name="selected">Selected %s</string>
+    <string name="no_root_ca_note">Root privileges are required to install the root CA. Since your device is not rooted, compatibility only with web browsers is guaranteed.</string>
+    <string name="install">Install</string>
+    <string name="root_ca_installed">Root CA installed</string>
+    <string name="no_root_toast">Root access is required to install the root CA.</string>
+    <string name="lollipop">Wolfius is intended for use with Android 1.5–4.4 only!</string>
+</resources>

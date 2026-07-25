@@ -42,4 +42,7 @@
     <string name="root_ca_installed">Root CA installed</string>
     <string name="no_root_toast">Root access is required to install the root CA.</string>
     <string name="lollipop">Wolfius is intended for use with Android 1.5–4.4 only!</string>
+    <string name="sha1_">Fast, recommended for ARMv5/v6.</string>
+    <string name="sha256_">Required by modern browsers like Chrome on Android 4.1+.</string>
+    <string name="signature">Certificate signature algorithm</string>
 </resources>

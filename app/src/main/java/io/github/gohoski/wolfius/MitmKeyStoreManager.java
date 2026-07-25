@@ -43,6 +43,7 @@ class MitmKeyStoreManager {
     private PrivateKey leafPrivateKeyJava;
     private X509Certificate caCertificate;
     private CertificateFactory certFactory;
+    private int sigType = 0; // 0 for SHA-1, 1 for SHA-256
 
     static final ThreadLocal<String> currentHost = new ThreadLocal<String>();
 
@@ -89,6 +90,8 @@ class MitmKeyStoreManager {
             certFactory = CertificateFactory.getInstance("X.509");
             caCertificate = (X509Certificate) certFactory.generateCertificate(new ByteArrayInputStream(caCertDer));
 
+            updateSigType(context);
+
             SSLContext sslContext = SSLContext.getInstance("TLSv1");
             sslContext.init(new KeyManager[] { new MitmKeyManager() }, null, null);
 
@@ -102,7 +105,13 @@ class MitmKeyStoreManager {
     public static synchronized void init(Context context) throws Exception {
         if (instance == null) {
             instance = new MitmKeyStoreManager(context);
+        } else {
+            instance.updateSigType(context);
         }
+    }
+
+    public static synchronized boolean isInitialized() {
+        return instance != null;
     }
 
     public static synchronized MitmKeyStoreManager getInstance() {
@@ -110,6 +119,29 @@ class MitmKeyStoreManager {
             throw new IllegalStateException("MitmKeyStoreManager not initialized.");
         }
         return instance;
+    }
+
+    public void updateSigType(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(SettingsActivity.PREFS_NAME, Context.MODE_PRIVATE);
+        String defaultAlgo = (SettingsActivity.SDK >= 16) ? SettingsActivity.SIG_SHA256 : SettingsActivity.SIG_SHA1;
+        String sigAlgo = prefs.getString(SettingsActivity.KEY_CERT_SIG, defaultAlgo);
+        int newSigType = SettingsActivity.SIG_SHA256.equals(sigAlgo) ? 1 : 0;
+        if (this.sigType != newSigType) {
+            this.sigType = newSigType;
+            clearCaches();
+        }
+    }
+
+    public void clearCaches() {
+        synchronized (serverContextCache) {
+            for (Long ctxPtr : serverContextCache.values()) {
+                if (ctxPtr != null && ctxPtr != 0) {
+                    WolfClient.nativeFreeContext(ctxPtr);
+                }
+            }
+            serverContextCache.clear();
+        }
+        certChainCache.clear();
     }
 
     public X509Certificate getCaCertificate() {
@@ -139,7 +171,7 @@ class MitmKeyStoreManager {
         synchronized (serverContextCache) {
             ctxPtr = serverContextCache.get(certSubjectName);
             if (ctxPtr == null) {
-                ctxPtr = WolfClient.nativeCreateServerContext(certSubjectName, caCertDer);
+                ctxPtr = WolfClient.nativeCreateServerContext(certSubjectName, caCertDer, sigType);
                 if (ctxPtr != 0) {
                     serverContextCache.put(certSubjectName, ctxPtr);
                 }
@@ -266,11 +298,6 @@ class MitmKeyStoreManager {
         }
     }
 
-    /**
-     * Recreates OpenSSL's older md5 subject hash algorithm in pure Java.
-     * Takes the MD5 checksum of the DER encoded Subject field, converting the first
-     * 4 bytes into an 8-character lowercase little-endian hexadecimal representation.
-     */
     static String getSubjectHashOld(X509Certificate cert) {
         try {
             javax.security.auth.x500.X500Principal principal = cert.getSubjectX500Principal();
@@ -324,7 +351,6 @@ class MitmKeyStoreManager {
                     return false;
                 }
 
-                // Get original hash if the certificate already exists (for backup verification)
                 File targetFile = new File("/system/etc/security/cacerts/" + hash + ".0");
                 String originalHash = targetFile.exists() ? getFileSha256(targetFile) : "";
 
@@ -371,7 +397,6 @@ class MitmKeyStoreManager {
                 return false;
             }
         } else {
-            // Legacy Android 1.5 - 3.2 (BKS trust store)
             File bksFile = new File("/system/etc/security/cacerts.bks");
             if (!bksFile.exists()) {
                 Log.e(TAG, "cacerts.bks truststore file could not be found at /system/etc/security/cacerts.bks");
@@ -497,7 +522,7 @@ class MitmKeyStoreManager {
                     byte[] certDer;
                     long startTime = System.currentTimeMillis();
                     synchronized (WolfClient.class) {
-                        certDer = WolfClient.nativeGenerateMitmCert(baseDomain, caCertDer);
+                        certDer = WolfClient.nativeGenerateMitmCert(baseDomain, caCertDer, sigType);
                     }
                     Log.i(TAG, "Cert gen for " + baseDomain + " took " + (System.currentTimeMillis() - startTime) + " ms");
 

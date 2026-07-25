@@ -98,6 +98,49 @@
                     android:textSize="12sp" />
             </RadioGroup>
 
+            <TextView
+                android:layout_width="fill_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/signature"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/rg_cert_sig"
+                android:layout_width="fill_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dip">
+                <RadioButton
+                    android:id="@+id/radio_sig_sha1"
+                    android:layout_width="fill_parent"
+                    android:layout_height="wrap_content"
+                    android:text="SHA-1"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+                <TextView
+                    android:layout_width="fill_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="28dip"
+                    android:text="@string/sha1_"
+                    android:textColor="#AAAAAA"
+                    android:textSize="12sp" />
+                <RadioButton
+                    android:id="@+id/radio_sig_sha256"
+                    android:layout_width="fill_parent"
+                    android:layout_height="wrap_content"
+                    android:text="SHA-256"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+                <TextView
+                    android:layout_width="fill_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="28dip"
+                    android:text="@string/sha256_"
+                    android:textColor="#AAAAAA"
+                    android:textSize="12sp" />
+            </RadioGroup>
+
             <Button
                 android:id="@+id/btn_install_ca"
                 android:layout_width="fill_parent"

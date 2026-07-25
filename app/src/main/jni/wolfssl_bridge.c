@@ -271,7 +271,7 @@ cleanup:
 
 JNIEXPORT jbyteArray JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert(
-    JNIEnv *env, jclass clazz, jstring hostStr, jbyteArray caCertArray) {
+    JNIEnv *env, jclass clazz, jstring hostStr, jbyteArray caCertArray, jint sigType) {
 
     const char *host;
     jbyte* caCertBytes;
@@ -296,7 +296,7 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert(
     strncpy(cert.subject.commonName, host, CTC_NAME_SIZE - 1);
     cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
     cert.isCA = 0;
-    cert.sigType = CTC_SHAwRSA;
+    cert.sigType = (sigType == 1) ? CTC_SHA256wRSA : CTC_SHAwRSA;
 
     ret = wc_InitRng(&rng);
     if (ret != 0) goto cleanup;
@@ -446,7 +446,7 @@ JNIEXPORT void JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeFreeConte
 
 JNIEXPORT jlong JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
-    JNIEnv *env, jclass clazz, jstring hostStr, jbyteArray caCertArray) {
+    JNIEnv *env, jclass clazz, jstring hostStr, jbyteArray caCertArray, jint sigType) {
 
     const char *host = hostStr ? (*env)->GetStringUTFChars(env, hostStr, 0) : "unknown";
     jbyte* caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
@@ -467,7 +467,7 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
     strncpy(cert.subject.commonName, host, CTC_NAME_SIZE - 1);
     cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
     cert.isCA = 0;
-    cert.sigType = CTC_SHAwRSA;
+    cert.sigType = (sigType == 1) ? CTC_SHA256wRSA : CTC_SHAwRSA;
 
     ret = wc_InitRng(&rng);
     if (ret != 0) {
@@ -568,7 +568,7 @@ JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeAccept
 static const JNINativeMethod gMethods[] = {
     { "nativeCreateContext", "()J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateContext },
     { "nativeCreateSSL", "(JILjava/lang/String;)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateSSL },
-    { "nativeCreateServerContext", "(Ljava/lang/String;[B)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext },
+    { "nativeCreateServerContext", "(Ljava/lang/String;[BI)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext },
     { "nativeCreateServerSSLFromContext", "(IJ)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerSSLFromContext },
     { "nativeHandshake", "(J)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeHandshake },
     { "nativeAccept", "(J)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeAccept },
@@ -577,7 +577,7 @@ static const JNINativeMethod gMethods[] = {
     { "nativeFreeSSL", "(J)V", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeFreeSSL },
     { "nativeFreeContext", "(J)V", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeFreeContext },
     { "nativeLoadKeys", "([B[B[B)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys },
-    { "nativeGenerateMitmCert", "(Ljava/lang/String;[B)[B", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert },
+    { "nativeGenerateMitmCert", "(Ljava/lang/String;[BI)[B", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert },
     { "nativePeekFirstByte", "(I)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativePeekFirstByte },
     { "nativePeekAndParseSNI", "(I)Ljava/lang/String;", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativePeekAndParseSNI },
     { "nativeGetOriginalDst", "(I)Ljava/lang/String;", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeGetOriginalDst }
@@ -599,7 +599,6 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     wolfSSL_Init();
 
     wolfSSL_SetLoggingCb(android_wolfssl_log_cb);
-    //wolfSSL_Debugging_ON();
 
     return JNI_VERSION_1_4;
 }

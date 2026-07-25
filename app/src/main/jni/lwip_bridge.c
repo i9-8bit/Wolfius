@@ -75,6 +75,18 @@ static JNIEnv* get_jni_env(void) {
     return env;
 }
 
+static void protect_socket_fd(int fd) {
+    if (helper_class_ref != NULL && protect_method_id != NULL && fd >= 0) {
+        JNIEnv *env = get_jni_env();
+        if (env != NULL) {
+            (*env)->CallStaticVoidMethod(env, helper_class_ref, protect_method_id, (jint)fd);
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+        }
+    }
+}
+
 static void close_bridge(tcp_bridge_t *cb, const char *reason) {
     if (cb == NULL || cb->state == 0) return;
     LOGI("Closing tunnel to %s:%d (Reason: %s)", cb->dest_ip, cb->dest_port, reason);
@@ -188,6 +200,9 @@ static err_t tcp_accept_callback(void *arg, struct tcp_pcb *newpcb, err_t err) {
         return ERR_ABRT;
     }
 
+    // DO NOT call protect_socket_fd(cb->real_fd) here!
+    // Localhost (127.0.0.1) connections must remain on the loopback interface.
+
     fcntl(cb->real_fd, F_SETFL, O_NONBLOCK);
 
     tcp_arg(newpcb, cb);
@@ -213,17 +228,34 @@ static err_t tun_netif_init(struct netif *netif) {
     return ERR_OK;
 }
 
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    JNIEnv *env = NULL;
+    jvm_ref = vm;
+
+    if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_4) != JNI_OK) {
+        return JNI_ERR;
+    }
+
+    jclass local_class = (*env)->FindClass(env, "io/github/gohoski/wolfius/VpnCompatHelper");
+    if (local_class != NULL) {
+        helper_class_ref = (jclass)(*env)->NewGlobalRef(env, local_class);
+        if (helper_class_ref != NULL) {
+            protect_method_id = (*env)->GetStaticMethodID(env, helper_class_ref, "protect", "(I)V");
+        }
+    }
+
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+
+    return JNI_VERSION_1_4;
+}
+
 JNIEXPORT void JNICALL
 Java_io_github_gohoski_wolfius_LwipBridge_nativeInitLwIP(JNIEnv *env, jclass clazz, jint fd) {
     pthread_mutex_lock(&lwip_mutex);
 
     (*env)->GetJavaVM(env, &jvm_ref);
-
-    jclass local_class = (*env)->FindClass(env, "io/github/gohoski/wolfius/VpnCompatHelper");
-    if (local_class != NULL) {
-        helper_class_ref = (jclass)(*env)->NewGlobalRef(env, local_class);
-        protect_method_id = (*env)->GetStaticMethodID(env, helper_class_ref, "protect", "(I)V");
-    }
 
     tun_fd = fd;
     is_running = 1;
@@ -355,7 +387,6 @@ Java_io_github_gohoski_wolfius_LwipBridge_nativeProcessLwIPPackets(JNIEnv *env, 
                     }
 
                     if (cb->state == 4 && cb->to_real_len > 0) {
-                        // REMOVED artificial delay to maximize throughput and fix page loading hangs
                         ssize_t sent = write(cb->real_fd, cb->to_real_buf, cb->to_real_len);
                         if (sent > 0) {
                             LOGD("Bridge layer: Wrote %zd bytes (handshake/data) to Java proxy", sent);
@@ -437,12 +468,6 @@ Java_io_github_gohoski_wolfius_LwipBridge_nativeStopLwIP(JNIEnv *env, jclass cla
         close_bridge(&conns[i], "LwIP stopped");
     }
     tun_fd = -1;
-
-    if (helper_class_ref != NULL) {
-        (*env)->DeleteGlobalRef(env, helper_class_ref);
-        helper_class_ref = NULL;
-        protect_method_id = NULL;
-    }
 
     pthread_mutex_unlock(&lwip_mutex);
 }

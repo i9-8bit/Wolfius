@@ -12,7 +12,7 @@ class WolfClient {
 
     public static native long nativeCreateContext();
     public static native long nativeCreateSSL(long ctxPtr, int fd, String host);
-    public static native long nativeCreateServerContext(String host, byte[] caCertDer);
+    public static native long nativeCreateServerContext(String host, byte[] caCertDer, int sigType);
     public static native long nativeCreateServerSSLFromContext(int fd, long ctxPtr);
     public static native int nativeHandshake(long sslPtr);
     public static native int nativeAccept(long sslPtr);
@@ -21,7 +21,7 @@ class WolfClient {
     public static native void nativeFreeSSL(long sslPtr);
     public static native void nativeFreeContext(long ctxPtr);
     public static native int nativeLoadKeys(byte[] caKeyDer, byte[] leafKeyPkcs1Der, byte[] leafKeyPkcs8Der);
-    public static native byte[] nativeGenerateMitmCert(String host, byte[] caCertDer);
+    public static native byte[] nativeGenerateMitmCert(String host, byte[] caCertDer, int sigType);
     public static native int nativePeekFirstByte(int fd);
     public static native String nativePeekAndParseSNI(int fd);
     public static native String nativeGetOriginalDst(int fd);

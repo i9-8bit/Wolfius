@@ -25,11 +25,19 @@ public class SettingsActivity extends Activity {
     public static final String METHOD_VPNSERVICE = "vpnservice";
     public static final String METHOD_PPTP = "pptp";
 
+    public static final String KEY_CERT_SIG = "cert_sig_algo";
+    public static final String SIG_SHA1 = "sha1";
+    public static final String SIG_SHA256 = "sha256";
+
     private RadioGroup rgMethods;
     private RadioButton radioRoot;
     private RadioButton radioHttp;
     private RadioButton radioVpnservice;
     private RadioButton radioPptp;
+
+    private RadioGroup rgCertSig;
+    private RadioButton radioSigSha1;
+    private RadioButton radioSigSha256;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,6 +48,11 @@ public class SettingsActivity extends Activity {
         radioHttp = (RadioButton) findViewById(R.id.radio_method_http);
         radioVpnservice = (RadioButton) findViewById(R.id.radio_method_vpnservice);
         radioPptp = (RadioButton) findViewById(R.id.radio_method_pptp);
+
+        rgCertSig = (RadioGroup) findViewById(R.id.rg_cert_sig);
+        radioSigSha1 = (RadioButton) findViewById(R.id.radio_sig_sha1);
+        radioSigSha256 = (RadioButton) findViewById(R.id.radio_sig_sha256);
+
         Button btnSave = (Button) findViewById(R.id.btn_save);
         Button btnCancel = (Button) findViewById(R.id.btn_cancel);
         if (SDK < 14) radioVpnservice.setEnabled(false);
@@ -103,6 +116,15 @@ public class SettingsActivity extends Activity {
         } else {
             radioRoot.setChecked(true);
         }
+
+        String certSig = prefs.getString(KEY_CERT_SIG, (SDK >= 16) ? SIG_SHA256 : SIG_SHA1);
+        if (radioSigSha1 != null && radioSigSha256 != null) {
+            if (SIG_SHA256.equals(certSig)) {
+                radioSigSha256.setChecked(true);
+            } else {
+                radioSigSha1.setChecked(true);
+            }
+        }
     }
 
     private SharedPreferences getPrefs() {
@@ -123,7 +145,26 @@ public class SettingsActivity extends Activity {
         } else if (checkedId == R.id.radio_method_pptp) {
             editor.putString(KEY_METHOD, METHOD_PPTP);
         }
+
+        if (rgCertSig != null) {
+            int checkedSigId = rgCertSig.getCheckedRadioButtonId();
+            if (checkedSigId == R.id.radio_sig_sha256) {
+                editor.putString(KEY_CERT_SIG, SIG_SHA256);
+            } else if (checkedSigId == R.id.radio_sig_sha1) {
+                editor.putString(KEY_CERT_SIG, SIG_SHA1);
+            }
+        } else {
+            if (!prefs.contains(KEY_CERT_SIG)) {
+                editor.putString(KEY_CERT_SIG, (SDK >= 16) ? SIG_SHA256 : SIG_SHA1);
+            }
+        }
+
         editor.commit();
+
+        if (MitmKeyStoreManager.isInitialized()) {
+            MitmKeyStoreManager.getInstance().updateSigType(this);
+        }
+
         SettingsBackup.backup(this);
     }
 

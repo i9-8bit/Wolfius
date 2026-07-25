@@ -88,27 +88,25 @@ public class WelcomeActivity extends Activity {
                 hasRoot = ShellUtils.checkRoot();
                 if (sdk >= 14) {
                     if (hasRoot) {
-                        if (isTunKoPresent()) {
+                        if (hasIptables()) {
+                            selectedMethod = SettingsActivity.METHOD_ROOT;
+                        } else if (isTunKoPresent()) {
                             selectedMethod = SettingsActivity.METHOD_VPNSERVICE;
                         } else {
-                            if (hasIptables()) {
-                                selectedMethod = SettingsActivity.METHOD_ROOT;
-                            } else {
-                                selectedMethod = SettingsActivity.METHOD_PPTP;
-                            }
+                            selectedMethod = SettingsActivity.METHOD_PPTP;
                         }
                     } else {
                         selectedMethod = SettingsActivity.METHOD_VPNSERVICE;
                     }
                 } else {
-                    if (!hasRoot) {
-                        selectedMethod = SettingsActivity.METHOD_HTTP;
-                    } else {
+                    if (hasRoot) {
                         if (hasIptables()) {
                             selectedMethod = SettingsActivity.METHOD_ROOT;
                         } else {
                             selectedMethod = SettingsActivity.METHOD_PPTP;
                         }
+                    } else {
+                        selectedMethod = SettingsActivity.METHOD_HTTP;
                     }
                 }
             }
@@ -182,6 +180,10 @@ public class WelcomeActivity extends Activity {
         SharedPreferences prefs = getPrefs();
         SharedPreferences.Editor editor = prefs.edit();
         editor.putString(SettingsActivity.KEY_METHOD, detectedMethod);
+        if (!prefs.contains(SettingsActivity.KEY_CERT_SIG)) {
+            String defaultSig = (SettingsActivity.SDK >= 16) ? SettingsActivity.SIG_SHA256 : SettingsActivity.SIG_SHA1;
+            editor.putString(SettingsActivity.KEY_CERT_SIG, defaultSig);
+        }
         editor.putBoolean("is_first_run", false);
         editor.commit();
         SettingsBackup.backup(WelcomeActivity.this);

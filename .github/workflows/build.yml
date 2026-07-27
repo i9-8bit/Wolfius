@@ -1,0 +1,113 @@
+name: Build Debug APKs
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Set up Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '8'
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget unzip lib32z1 lib32stdc++6
+
+      - name: Download & Extract Android NDK r10e
+        run: |
+          cd $HOME
+          wget https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip --quiet
+          unzip android-ndk-r10e-linux-x86_64.zip
+          rm android-ndk-r10e-linux-x86_64.zip
+
+          echo "$HOME/android-ndk-r10e" >> $GITHUB_PATH
+
+      - name: Set up Android SDK - API 25 + Build Tools
+        run: |
+          cd $HOME
+          mkdir -p android-sdk-linux/cmdline-tools
+
+          wget https://dl.google.com/android/repository/commandlinetools-linux-6609375_latest.zip --quiet
+          unzip -q commandlinetools-linux-6609375_latest.zip -d android-sdk-linux/cmdline-tools/
+          mv android-sdk-linux/cmdline-tools/tools android-sdk-linux/cmdline-tools/latest
+          rm commandlinetools-linux-6609375_latest.zip
+
+          echo "ANDROID_HOME=$HOME/android-sdk-linux" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$HOME/android-sdk-linux" >> $GITHUB_ENV
+
+          mkdir -p ~/.android && touch ~/.android/repositories.cfg
+
+          SDKMANAGER="$HOME/android-sdk-linux/cmdline-tools/latest/bin/sdkmanager"
+          (while sleep 3; do echo "y"; done) | $SDKMANAGER --licenses
+          (while sleep 3; do echo "y"; done) | $SDKMANAGER "platforms;android-25" "build-tools;25.0.3"
+
+      - name: Configure local.properties
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "ndk.dir=$HOME/android-ndk-r10e" >> local.properties
+
+      - name: Patch lwip library
+        working-directory: app/src/main/jni
+        run: |
+          mv lwip.patch lwip/
+          cd lwip
+          git apply lwip.patch
+
+      - name: Build Native C Code (NDK)
+        working-directory: app/src/main/jni
+        run: |
+          ndk-build -j$(nproc)
+
+      - name: Build APKs with Gradle
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload armeabi APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: |
+            app/build/outputs/apk/*armeabi*.apk
+            !app/build/outputs/apk/*armeabi-v7a*.apk
+          archive: false
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: app/build/outputs/apk/*armeabi-v7a*.apk
+          archive: false
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: app/build/outputs/apk/*universal*.apk
+          archive: false
+
+      - name: Upload x86 APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: |
+            app/build/outputs/apk/*x86*.apk
+            !app/build/outputs/apk/*x86_64*.apk
+          archive: false
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: app/build/outputs/apk/*x86_64*.apk
+          archive: false

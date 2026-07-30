@@ -71,6 +71,8 @@ static inline int android_get_seed(unsigned char* output, unsigned int sz) {
     #define WOLFSSL_SP_X86_64_ASM
 #elif defined(__i386__) || defined(_M_IX86)
     #define SP_WORD_SIZE 32
+#elif defined(__mips__) || defined(__mips)
+    #define SP_WORD_SIZE 32
 #elif defined(__arm__) || defined(__thumb__)
     #define SP_WORD_SIZE 32
     #ifndef __ARM_ARCH

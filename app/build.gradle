@@ -11,7 +11,7 @@ android {
         versionName "0.1.1"
         setProperty("archivesBaseName", "Wolfius-$versionName") //e.g. Wolfius-0.1.0-armeabi-release.apk
         ndk {
-            abiFilters 'armeabi', 'armeabi-v7a', 'x86', 'x86_64'
+            abiFilters 'armeabi', 'armeabi-v7a', 'x86', 'x86_64', 'mips'
         }
         externalNativeBuild {
             ndkBuild {
@@ -23,7 +23,7 @@ android {
         abi {
             enable true
             reset()
-            include 'armeabi', 'armeabi-v7a', 'x86', 'x86_64'
+            include 'armeabi', 'armeabi-v7a', 'x86', 'x86_64', 'mips'
             universalApk true
         }
     }

@@ -55,6 +55,9 @@ endif
 ifeq ($(TARGET_ARCH_ABI),x86)
     LOCAL_CFLAGS += -msse2
 endif
+ifeq ($(TARGET_ARCH_ABI),mips)
+    LOCAL_CFLAGS += -mips32r2 # NDK defaults to r1, and no real device was that limited.
+endif
 ifeq ($(TARGET_ARCH_ABI),armeabi-v7a)
     LOCAL_SRC_FILES += $(WOLFSSL_ROOT)/wolfcrypt/src/sp_arm32.c
 endif

@@ -1,5 +1,5 @@
 # Wolfius
-**English** / [русский](README.ru.md)
+**English** / [русский](README.ru.md) / [简体中文](README.zh.md)
 
 Wolfius is a local TLS proxy for **Android 1.5+** that transparently upgrades TLS 1.0 connections to modern TLS 1.3. This restores access to the modern Internet on old Android devices.
 * **Telegram channel for updates**: [@AppDataApps](https://t.me/AppDataApps)

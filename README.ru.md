@@ -1,5 +1,5 @@
 # Wolfius
-[English](README.md) / **русский**
+[English](README.md) / **русский** / [简体中文](README.zh.md)
 
 Wolfius — это локальный TLS-прокси для **Android 1.5+**, который прозрачно обновляет соединения TLS 1.0 до современного TLS 1.3. Это возвращает доступ к современному Интернету на старых Android-устройствах.
 * **Telegram-канал с обновлениями**: [@AppDataApps](https://t.me/AppDataApps)

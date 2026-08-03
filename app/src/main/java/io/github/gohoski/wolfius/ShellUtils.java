@@ -78,7 +78,7 @@ class ShellUtils {
         }).start();
     }
 
-    static class StreamGobbler extends Thread {
+    private static class StreamGobbler extends Thread {
         private final InputStream is;
         private final String type;
 

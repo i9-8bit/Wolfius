@@ -4,6 +4,7 @@
 Wolfius — это локальный TLS-прокси для **Android 1.5+**, который прозрачно обновляет соединения TLS 1.0 до современного TLS 1.3. Это возвращает доступ к современному Интернету на старых Android-устройствах.
 * **Telegram-канал с обновлениями**: [@AppDataApps](https://t.me/AppDataApps)
 * Заходите в наш Telegram-чат **[Retro Android](https://t.me/retroandroidgroup)**!
+* Discord-сервер: [Android Afterlife](https://discord.gg/2JqfEkQyck)
 
 Wolfius использует библиотеку wolfSSL для обеспечения доступа к TLS 1.3 на уровне всей системы во всех приложениях, что решает проблемы с современными сертификатами.
 
@@ -22,6 +23,9 @@ Wolfius использует библиотеку wolfSSL для обеспеч�
 
 ## 📥 Скачать
 * [GitHub Releases](https://github.com/gohoski/Wolfius/releases)
+* [4PDA](https://4pda.to/forum/index.php?showtopic=1124459)
+* [Моя Интернет Страна](http://myintcountry.ru/index.php?board=android&action=display&num=2350)
+* [Oldpods](http://2012rs.oldpods.cn/app.php?id=1575)
 * Telegram (ссылка в начале README)
 
 Установите APK-файл и следуйте инструкциям на экране.

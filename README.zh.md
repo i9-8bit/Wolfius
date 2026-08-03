@@ -4,6 +4,7 @@
 Wolfius 是一个适用于 **Android 1.5+** 的本地 TLS 代理，可将 TLS 1.0 连接透明升级至现代 TLS 1.3。这能让老旧 Android 设备重新访问现代互联网。
 * **更新 Telegram 频道**：[@AppDataApps](https://t.me/AppDataApps)
 * 加入我们的 **[复古安卓群组](https://t.me/retroandroidgroup)**（Telegram）！
+* Discord 社区：[Android Afterlife](https://discord.gg/2JqfEkQyck)
 
 Wolfius 利用 wolfSSL 库在系统全局范围内为所有应用提供 TLS 1.3 访问，从而解决现代证书的兼容性问题。
 
@@ -22,6 +23,9 @@ Wolfius 利用 wolfSSL 库在系统全局范围内为所有应用提供 TLS 1.3 
 
 ## 📥 下载
 * [GitHub Releases](https://github.com/gohoski/Wolfius/releases)
+* [Oldpods](http://2012rs.oldpods.cn/app.php?id=1575)
+* [4PDA](https://4pda.to/forum/index.php?showtopic=1124459)
+* [MyIntCountry](http://myintcountry.ru/index.php?board=android&action=display&num=2350)
 * Telegram（见 README 顶部链接）
 
 直接安装 APK 并按照屏幕提示操作即可。

@@ -8,7 +8,7 @@
     <string name="iptables">iptables redirection (root)</string>
     <string name="iptables_">Recommended to use for Android 1.6–4.1. This method intercepts all system-wide traffic, but requires root privileges and a ROM with netfilter support.</string>
     <string name="http">HTTP proxy</string>
-    <string name="http_">This method does not require root, but it will not be able to route most applications besides the browser. It also requires a working SIM on most devices. Recommended to use for Android &lt;4.0 only if you can\'t root your device.</string>
+    <string name="http_">This method does not require root, but it will not be able to route most applications besides the browser. For some Android 1.5–2.3 devices, it requires a working SIM. Recommended to use for Android &lt;4.0 only if you can\'t root your device.</string>
     <string name="install_root_ca">Install root CA</string>
     <string name="install_root_ca_">To ensure compatibility with all applications and to avoid pop-up windows asking you to trust each certificate, it is recommended that you install the root certificate authority. Root privileges are required to install the root CA. The device will also reboot. Do you want to install the root CA?</string>
     <string name="reboot">Rebooting device for root CA installation…</string>

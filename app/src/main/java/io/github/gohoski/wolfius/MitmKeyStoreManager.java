@@ -105,6 +105,8 @@ class MitmKeyStoreManager {
                 writePrivateFile(caKeyFile, newCaKey);
                 writePrivateFile(leafKeyFile, newLeafKey);
                 writePrivateFile(caCertFile, newCaCert);
+                context.getSharedPreferences("Wolfius", Context.MODE_PRIVATE)
+                        .edit().putBoolean("root_ca_installed", false).commit();
             }
 
             byte[] caKeyPkcs8Der = readPrivateFile(caKeyFile);
@@ -359,6 +361,22 @@ class MitmKeyStoreManager {
         return null;
     }
 
+    private static boolean isSameCertificate(File file, X509Certificate expected) {
+        try {
+            FileInputStream input = new FileInputStream(file);
+            try {
+                X509Certificate actual = (X509Certificate) CertificateFactory.getInstance("X.509")
+                        .generateCertificate(input);
+                return MessageDigest.isEqual(actual.getEncoded(), expected.getEncoded());
+            } finally {
+                input.close();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not verify legacy CA file before cleanup", e);
+            return false;
+        }
+    }
+
     static String getFileSha256(File file) {
         if (file == null || !file.exists()) return "";
         try {
@@ -436,6 +454,23 @@ class MitmKeyStoreManager {
                 File targetFile = new File("/system/etc/security/cacerts/" + hash + ".0");
                 String originalHash = targetFile.exists() ? getFileSha256(targetFile) : "";
 
+                // Remove the previously bundled shared CA only when the installed
+                // certificate exactly matches that known legacy public certificate.
+                X509Certificate legacyCa = null;
+                InputStream legacyInput = context.getAssets().open("legacy_ca_cert.pem");
+                try {
+                    legacyCa = (X509Certificate) cf.generateCertificate(legacyInput);
+                } finally {
+                    legacyInput.close();
+                }
+                String legacyHash = getSubjectHashOld(legacyCa);
+                File legacyTarget = new File("/system/etc/security/cacerts/" + legacyHash + ".0");
+                if (legacyTarget.exists() && isSameCertificate(legacyTarget, legacyCa)) {
+                    // The root remount script below removes this stale, compromised trust anchor.
+                } else {
+                    legacyTarget = null;
+                }
+
                 SharedPreferences prefs = context.getSharedPreferences("Wolfius", Context.MODE_PRIVATE);
                 SharedPreferences.Editor editor = prefs.edit();
                 editor.putString("original_hash", originalHash);
@@ -459,6 +494,9 @@ class MitmKeyStoreManager {
 
                 StringBuilder script = new StringBuilder();
                 script.append("mount -o remount,rw ").append(blockDevice).append(" /system\n");
+                if (legacyTarget != null) {
+                    script.append("rm -f ").append(legacyTarget.getAbsolutePath()).append("\n");
+                }
                 script.append("mount -o rw,remount ").append(blockDevice).append(" /system\n");
                 script.append("dd if=").append(tempPemFile.getAbsolutePath()).append(" of=/system/etc/security/cacerts/").append(hash).append(".0\n");
                 script.append("chmod 644 /system/etc/security/cacerts/").append(hash).append(".0\n");

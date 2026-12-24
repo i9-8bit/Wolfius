@@ -397,7 +397,8 @@ JNIEXPORT jlong JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeCreateCo
         LOGE("Failed to set modern cipher list on client context: %d", ret);
     }
 
-    wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_NONE, 0);
+    /* Fail closed until the Mozilla trust bundle is loaded. */
+    wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
     return (jlong)(unsigned long)ctx;
 }
 

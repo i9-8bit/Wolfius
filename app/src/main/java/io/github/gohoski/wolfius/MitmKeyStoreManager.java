@@ -431,6 +431,28 @@ class MitmKeyStoreManager {
         }
     }
 
+    private static void removeLegacyCertificateFromKeyStore(KeyStore keystore, Context context,
+            CertificateFactory certificateFactory) throws Exception {
+        X509Certificate legacyCertificate;
+        InputStream legacyInput = context.getAssets().open("legacy_ca_cert.pem");
+        try {
+            legacyCertificate = (X509Certificate) certificateFactory.generateCertificate(legacyInput);
+        } finally {
+            legacyInput.close();
+        }
+
+        java.util.Enumeration<String> aliases = keystore.aliases();
+        while (aliases.hasMoreElements()) {
+            String alias = aliases.nextElement();
+            java.security.cert.Certificate installed = keystore.getCertificate(alias);
+            if (installed instanceof X509Certificate
+                    && MessageDigest.isEqual(installed.getEncoded(), legacyCertificate.getEncoded())) {
+                keystore.deleteEntry(alias);
+                Log.i(TAG, "Removed the exact legacy shared Wolfius CA entry from the pre-Android-4 trust store");
+            }
+        }
+    }
+
     static boolean installRootCa(Context context) {
         try {
             init(context);
@@ -550,6 +572,8 @@ class MitmKeyStoreManager {
                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
                 X509Certificate caCert = getInstance().getCaCertificate();
 
+                // Do not leave the old globally shared CA trusted after migration.
+                removeLegacyCertificateFromKeyStore(keystore, context, cf);
                 keystore.setCertificateEntry("wolfius", caCert);
 
                 File tempBks = new File(context.getFilesDir(), "cacerts.bks.temp");

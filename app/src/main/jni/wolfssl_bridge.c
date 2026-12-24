@@ -207,21 +207,73 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGetOriginalDst(JNIEnv *env, jcla
 static byte* gLeafKeyDer = NULL;
 static int gLeafKeyDerLen = 0;
 
-JNIEXPORT jint JNICALL
+JNIEXPORT jbyteArray JNICALL
+Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateCaCertificate(
+    JNIEnv *env, jclass clazz, jbyteArray caKeyPkcs8Array) {
+    if (caKeyPkcs8Array == NULL) return NULL;
+    jbyte* keyBytes = (*env)->GetByteArrayElements(env, caKeyPkcs8Array, NULL);
+    if (keyBytes == NULL) return NULL;
+    word32 keyIdx = 0;
+    int keyLen = wc_GetPkcs8TraditionalOffset((byte*)keyBytes, &keyIdx,
+        (word32)(*env)->GetArrayLength(env, caKeyPkcs8Array));
+    RsaKey caKey;
+    WC_RNG rng;
+    Cert cert;
+    byte der[4096];
+    int certLen = -1;
+    jbyteArray result = NULL;
+    int keyInitialized = 0;
+    int rngInitialized = 0;
+
+    if (keyLen < 0) goto done;
+    wc_InitRsaKey(&caKey, NULL);
+    keyInitialized = 1;
+    {
+        word32 derIdx = 0;
+        int ret = wc_RsaPrivateKeyDecode((byte*)keyBytes + keyIdx, &derIdx, &caKey, (word32)keyLen);
+        if (ret != 0) goto done;
+    }
+    if (wc_InitRng(&rng) != 0) goto done;
+    rngInitialized = 1;
+    wc_InitCert(&cert);
+    strncpy(cert.subject.commonName, "Wolfius Local Interception CA", CTC_NAME_SIZE - 1);
+    cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
+    cert.isCA = 1;
+    cert.pathLen = 0;
+    cert.daysValid = 3650;
+    cert.selfSigned = 1;
+    cert.sigType = CTC_SHA256wRSA;
+    if (wc_RNG_GenerateBlock(&rng, cert.serial, 16) != 0) goto done;
+    cert.serial[0] &= 0x7f;
+    if (cert.serial[0] == 0) cert.serial[0] = 1;
+    cert.serialSz = 16;
+    certLen = wc_MakeSelfCert(&cert, der, sizeof(der), &caKey, &rng);
+    if (certLen <= 0) goto done;
+    result = (*env)->NewByteArray(env, certLen);
+    if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, certLen, (jbyte*)der);
+
+done:
+    if (rngInitialized) wc_FreeRng(&rng);
+    if (keyInitialized) wc_FreeRsaKey(&caKey);
+    (*env)->ReleaseByteArrayElements(env, caKeyPkcs8Array, keyBytes, JNI_ABORT);
+    return result;
+}
+
 Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys(
-    JNIEnv *env, jclass clazz, jbyteArray caKeyArray, jbyteArray leafKeyArray, jbyteArray leafKeyPkcs8Array) {
+    JNIEnv *env, jclass clazz, jbyteArray caKeyArray, jbyteArray leafKeyPkcs8Array) {
 
     jbyte* caKeyBytes = (*env)->GetByteArrayElements(env, caKeyArray, NULL);
     jsize caKeyLen = (*env)->GetArrayLength(env, caKeyArray);
-
-    jbyte* leafKeyBytes = (*env)->GetByteArrayElements(env, leafKeyArray, NULL);
-    jsize leafKeyLen = (*env)->GetArrayLength(env, leafKeyArray);
 
     jbyte* leafKeyPkcs8Bytes = (*env)->GetByteArrayElements(env, leafKeyPkcs8Array, NULL);
     jsize leafKeyPkcs8Len = (*env)->GetArrayLength(env, leafKeyPkcs8Array);
 
     word32 caIdx = 0;
     word32 leafIdx = 0;
+    int caPkcs1Len;
+    int leafPkcs1Len;
+    word32 caDerIdx = 0;
+    word32 leafDerIdx = 0;
     int ret;
 
     if (gKeysInitialized) {
@@ -239,13 +291,17 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys(
     wc_InitRsaKey(&gCaKey, NULL);
     wc_InitRsaKey(&gLeafKey, NULL);
 
-    ret = wc_RsaPrivateKeyDecode((const byte*)caKeyBytes, &caIdx, &gCaKey, caKeyLen);
+    caPkcs1Len = wc_GetPkcs8TraditionalOffset((byte*)caKeyBytes, &caIdx, (word32)caKeyLen);
+    if (caPkcs1Len < 0) { ret = caPkcs1Len; goto cleanup; }
+    ret = wc_RsaPrivateKeyDecode((const byte*)caKeyBytes + caIdx, &caDerIdx, &gCaKey, (word32)caPkcs1Len);
     if (ret != 0) {
         LOGE("CA private key decoding failed with error: %d", ret);
         goto cleanup;
     }
 
-    ret = wc_RsaPrivateKeyDecode((const byte*)leafKeyBytes, &leafIdx, &gLeafKey, leafKeyLen);
+    leafPkcs1Len = wc_GetPkcs8TraditionalOffset((byte*)leafKeyPkcs8Bytes, &leafIdx, (word32)leafKeyPkcs8Len);
+    if (leafPkcs1Len < 0) { ret = leafPkcs1Len; goto cleanup; }
+    ret = wc_RsaPrivateKeyDecode((const byte*)leafKeyPkcs8Bytes + leafIdx, &leafDerIdx, &gLeafKey, (word32)leafPkcs1Len);
     if (ret != 0) {
         LOGE("Leaf PKCS#1 private key decoding failed with error: %d", ret);
         goto cleanup;
@@ -265,7 +321,6 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys(
 
 cleanup:
     (*env)->ReleaseByteArrayElements(env, caKeyArray, caKeyBytes, JNI_ABORT);
-    (*env)->ReleaseByteArrayElements(env, leafKeyArray, leafKeyBytes, JNI_ABORT);
     (*env)->ReleaseByteArrayElements(env, leafKeyPkcs8Array, leafKeyPkcs8Bytes, JNI_ABORT);
     return ret;
 }

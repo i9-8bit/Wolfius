@@ -60,9 +60,6 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         WolfSSLSocketFactory customFactory = new WolfSSLSocketFactory();
         HttpsURLConnection.setDefaultSSLSocketFactory(customFactory);
-        HttpsURLConnection.setDefaultHostnameVerifier(new HostnameVerifier() {
-            @Override public boolean verify(String hostname, SSLSession session) { return true; }
-        });
         toggleButton = (ToggleButton) findViewById(R.id.toggle);
         btnSettings = (ImageButton) findViewById(R.id.settings);
         btnAbout = (ImageButton) findViewById(R.id.about);

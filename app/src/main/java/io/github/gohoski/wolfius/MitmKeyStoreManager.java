@@ -106,7 +106,10 @@ class MitmKeyStoreManager {
                 writePrivateFile(leafKeyFile, newLeafKey);
                 writePrivateFile(caCertFile, newCaCert);
                 context.getSharedPreferences("Wolfius", Context.MODE_PRIVATE)
-                        .edit().putBoolean("root_ca_installed", false).commit();
+                        .edit()
+                        .putBoolean("root_ca_installed", false)
+                        .putBoolean("installation_pending_reboot", false)
+                        .commit();
             }
 
             byte[] caKeyPkcs8Der = readPrivateFile(caKeyFile);

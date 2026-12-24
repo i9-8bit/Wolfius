@@ -42,6 +42,12 @@ def main():
             "Native TLS context is not configured for peer verification")
     require("wolfSSL_CTX_load_verify_buffer" in native,
             "Native upstream CA trust bundle loader is missing")
+    trust_start = native.find("Java_io_github_gohoski_wolfius_WolfClient_nativeLoadTrustStore(")
+    trust_end = native.find("\\nJNIEXPORT", trust_start)
+    trust_loader = native[trust_start:trust_end if trust_end >= 0 else len(native)]
+    require("if (trustResult != 0)" in manager and "return 0;" in trust_loader
+            and "return WOLFSSL_SUCCESS;" not in trust_loader,
+            "Native trust-store success code does not match Java's zero-success contract")
     require("wolfSSL_check_domain_name(ssl, host)" in native,
             "DNS hostname verification is missing")
     require("wolfSSL_CTX_free(ctx);" in native and "return 0;" in native,

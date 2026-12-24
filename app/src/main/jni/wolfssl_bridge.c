@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <netdb.h>
+#include <arpa/inet.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <wolfssl/ssl.h>
@@ -16,75 +17,52 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "WolfiusBridge", __VA_ARGS__)
 
 #include <stdio.h>
+#include <stdlib.h>
 
 static void set_cert_alt_names(Cert* cert, const char* host) {
-#ifdef WOLFSSL_ALT_NAMES
-    int hostLen = (int)strlen(host);
-    int is_ip = 1;
-    for (int i = 0; i < hostLen; i++) {
-        if (!((host[i] >= '0' && host[i] <= '9') || host[i] == '.')) {
-            is_ip = 0;
-            break;
-        }
+    byte ipBytes[16];
+    int ipLen = 0;
+    int hostLen;
+    int seqLen;
+    int idx = 0;
+    struct in_addr ipv4;
+    struct in6_addr ipv6;
+
+    if (cert == NULL || host == NULL) return;
+    hostLen = (int)strlen(host);
+    if (hostLen <= 0 || hostLen > 253) return;
+
+    if (inet_pton(AF_INET, host, &ipv4) == 1) {
+        memcpy(ipBytes, &ipv4, 4);
+        ipLen = 4;
+    } else if (inet_pton(AF_INET6, host, &ipv6) == 1) {
+        memcpy(ipBytes, &ipv6, 16);
+        ipLen = 16;
     }
 
-    if (is_ip) {
-        unsigned int a, b, c, d;
-        if (sscanf(host, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
-            byte ipBytes[4] = { (byte)a, (byte)b, (byte)c, (byte)d };
-            int seqLen = 2 + 4; // Tag 0x87 (1 byte) + Len (1 byte) + 4 bytes IP
-            int idx = 0;
-
-            cert->altNames[idx++] = 0x30; // ASN.1 SEQUENCE
-            if (seqLen < 128) {
-                cert->altNames[idx++] = (byte)seqLen;
-            } else {
-                cert->altNames[idx++] = 0x81;
-                cert->altNames[idx++] = (byte)seqLen;
-            }
-            cert->altNames[idx++] = 0x87; // ASN.1 GeneralName tag: iPAddress
-            cert->altNames[idx++] = 4;
-            memcpy(cert->altNames + idx, ipBytes, 4);
-            idx += 4;
-            cert->altNamesSz = idx;
-        }
+    cert->altNamesSz = 0;
+    cert->altNames[idx++] = 0x30; /* GeneralNames SEQUENCE */
+    if (ipLen > 0) {
+        seqLen = 2 + ipLen;
+        cert->altNames[idx++] = (byte)seqLen;
+        cert->altNames[idx++] = 0x87; /* iPAddress */
+        cert->altNames[idx++] = (byte)ipLen;
+        memcpy(cert->altNames + idx, ipBytes, ipLen);
+        idx += ipLen;
     } else {
-        char wildcardHost[256];
-        const char* dot = strchr(host, '.');
-        if (dot != NULL && strchr(dot + 1, '.') != NULL) {
-            snprintf(wildcardHost, sizeof(wildcardHost), "*%s", dot);
-        } else {
-            snprintf(wildcardHost, sizeof(wildcardHost), "*.%s", host);
-        }
-        int wildcardLen = (int)strlen(wildcardHost);
-
-        int dns1Len = 2 + hostLen;     //Tag 0x82 + Len + host
-        int dns2Len = 2 + wildcardLen; //Tag 0x82 + Len + wildcardHost
-        int seqLen = dns1Len + dns2Len;
-
-        int idx = 0;
-        cert->altNames[idx++] = 0x30; // ASN.1 SEQUENCE
+        seqLen = 2 + hostLen;
         if (seqLen < 128) {
             cert->altNames[idx++] = (byte)seqLen;
         } else {
-            cert->altNames[idx++] = 0x81; // ASN.1 Long form length header
+            cert->altNames[idx++] = 0x81;
             cert->altNames[idx++] = (byte)seqLen;
         }
-
-        //tag 0x82 = dNSName in ASN.1 GeneralName
-        cert->altNames[idx++] = 0x82;
+        cert->altNames[idx++] = 0x82; /* dNSName */
         cert->altNames[idx++] = (byte)hostLen;
         memcpy(cert->altNames + idx, host, hostLen);
         idx += hostLen;
-
-        cert->altNames[idx++] = 0x82;
-        cert->altNames[idx++] = (byte)wildcardLen;
-        memcpy(cert->altNames + idx, wildcardHost, wildcardLen);
-        idx += wildcardLen;
-
-        cert->altNamesSz = idx;
     }
-#endif
+    cert->altNamesSz = idx;
 }
 
 static RsaKey gCaKey;
@@ -100,6 +78,9 @@ static void android_wolfssl_log_cb(const int logLevel, const char* const logMess
 #ifndef SO_ORIGINAL_DST
 #define SO_ORIGINAL_DST 80
 #endif
+static byte* gLeafKeyDer = NULL;
+static int gLeafKeyDerLen = 0;
+
 JNIEXPORT jint JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativePeekFirstByte(JNIEnv *env, jclass clazz, jint fd) {
     unsigned char buf[1];
@@ -203,68 +184,149 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGetOriginalDst(JNIEnv *env, jcla
     return NULL;
 }
 
-static byte* gLeafKeyDer = NULL;
-static int gLeafKeyDerLen = 0;
+
+JNIEXPORT jbyteArray JNICALL
+Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateCaCertificate(
+    JNIEnv *env, jclass clazz, jbyteArray caKeyPkcs8Array) {
+    if (caKeyPkcs8Array == NULL) return NULL;
+    jsize keyArrayLen = (*env)->GetArrayLength(env, caKeyPkcs8Array);
+    if (keyArrayLen <= 0 || keyArrayLen > 16384) return NULL;
+
+    jbyte* keyBytes = (*env)->GetByteArrayElements(env, caKeyPkcs8Array, NULL);
+    if (keyBytes == NULL) return NULL;
+    word32 keyIdx = 0;
+    int keyLen = wc_GetPkcs8TraditionalOffset((byte*)keyBytes, &keyIdx,
+        (word32)keyArrayLen);
+    RsaKey caKey;
+    WC_RNG rng;
+    Cert cert;
+    byte der[4096];
+    int certLen = -1;
+    int initRet;
+    jbyteArray result = NULL;
+    int keyInitialized = 0;
+    int rngInitialized = 0;
+
+    if (keyLen < 0) goto done;
+    initRet = wc_InitRsaKey(&caKey, NULL);
+    if (initRet != 0) goto done;
+    keyInitialized = 1;
+    {
+        word32 derIdx = 0;
+        int ret = wc_RsaPrivateKeyDecode((byte*)keyBytes + keyIdx, &derIdx, &caKey, (word32)keyLen);
+        if (ret != 0) goto done;
+    }
+    if (wc_InitRng(&rng) != 0) goto done;
+    rngInitialized = 1;
+    wc_InitCert(&cert);
+    strncpy(cert.subject.commonName, "Wolfius Local Interception CA", CTC_NAME_SIZE - 1);
+    cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
+    cert.isCA = 1;
+    cert.pathLen = 0;
+    cert.daysValid = 3650;
+    cert.selfSigned = 1;
+    cert.sigType = CTC_SHA256wRSA;
+    if (wc_RNG_GenerateBlock(&rng, cert.serial, 16) != 0) goto done;
+    cert.serial[0] &= 0x7f;
+    if (cert.serial[0] == 0) cert.serial[0] = 1;
+    cert.serialSz = 16;
+    certLen = wc_MakeSelfCert(&cert, der, sizeof(der), &caKey, &rng);
+    if (certLen <= 0) goto done;
+    result = (*env)->NewByteArray(env, certLen);
+    if (result != NULL) {
+        (*env)->SetByteArrayRegion(env, result, 0, certLen, (jbyte*)der);
+        if ((*env)->ExceptionCheck(env)) result = NULL;
+    }
+
+ done:
+    if (rngInitialized) wc_FreeRng(&rng);
+    if (keyInitialized) wc_FreeRsaKey(&caKey);
+    (*env)->ReleaseByteArrayElements(env, caKeyPkcs8Array, keyBytes, JNI_ABORT);
+    return result;
+}
+
 
 JNIEXPORT jint JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys(
-    JNIEnv *env, jclass clazz, jbyteArray caKeyArray, jbyteArray leafKeyArray, jbyteArray leafKeyPkcs8Array) {
+    JNIEnv *env, jclass clazz, jbyteArray caKeyArray, jbyteArray leafKeyPkcs8Array) {
+    jbyte *caKeyBytes = NULL;
+    jbyte *leafKeyPkcs8Bytes = NULL;
+    jsize caKeyLen;
+    jsize leafKeyPkcs8Len;
+    word32 caIdx = 0, leafIdx = 0;
+    word32 caDerIdx = 0, leafDerIdx = 0;
+    int caPkcs1Len, leafPkcs1Len, ret = BAD_FUNC_ARG;
+    int caInitialized = 0, leafInitialized = 0;
 
-    jbyte* caKeyBytes = (*env)->GetByteArrayElements(env, caKeyArray, NULL);
-    jsize caKeyLen = (*env)->GetArrayLength(env, caKeyArray);
+    if (caKeyArray == NULL || leafKeyPkcs8Array == NULL) return BAD_FUNC_ARG;
+    caKeyLen = (*env)->GetArrayLength(env, caKeyArray);
+    leafKeyPkcs8Len = (*env)->GetArrayLength(env, leafKeyPkcs8Array);
+    if (caKeyLen <= 0 || leafKeyPkcs8Len <= 0 ||
+        caKeyLen > 16384 || leafKeyPkcs8Len > 16384) return BAD_FUNC_ARG;
 
-    jbyte* leafKeyBytes = (*env)->GetByteArrayElements(env, leafKeyArray, NULL);
-    jsize leafKeyLen = (*env)->GetArrayLength(env, leafKeyArray);
+    caKeyBytes = (*env)->GetByteArrayElements(env, caKeyArray, NULL);
+    if (caKeyBytes == NULL) return MEMORY_E;
+    leafKeyPkcs8Bytes = (*env)->GetByteArrayElements(env, leafKeyPkcs8Array, NULL);
+    if (leafKeyPkcs8Bytes == NULL) {
+        (*env)->ReleaseByteArrayElements(env, caKeyArray, caKeyBytes, JNI_ABORT);
+        return MEMORY_E;
+    }
 
-    jbyte* leafKeyPkcs8Bytes = (*env)->GetByteArrayElements(env, leafKeyPkcs8Array, NULL);
-    jsize leafKeyPkcs8Len = (*env)->GetArrayLength(env, leafKeyPkcs8Array);
-
-    word32 caIdx = 0;
-    word32 leafIdx = 0;
-    int ret;
-
+    pthread_mutex_lock(&gCertGenMutex);
     if (gKeysInitialized) {
         wc_FreeRsaKey(&gCaKey);
         wc_FreeRsaKey(&gLeafKey);
         gKeysInitialized = 0;
     }
-
-    if (gLeafKeyDer) {
+    if (gLeafKeyDer != NULL) {
+        memset(gLeafKeyDer, 0, gLeafKeyDerLen);
         free(gLeafKeyDer);
         gLeafKeyDer = NULL;
         gLeafKeyDerLen = 0;
     }
 
-    wc_InitRsaKey(&gCaKey, NULL);
-    wc_InitRsaKey(&gLeafKey, NULL);
+    ret = wc_InitRsaKey(&gCaKey, NULL);
+    if (ret != 0) goto cleanup_locked;
+    caInitialized = 1;
+    ret = wc_InitRsaKey(&gLeafKey, NULL);
+    if (ret != 0) goto cleanup_locked;
+    leafInitialized = 1;
 
-    ret = wc_RsaPrivateKeyDecode((const byte*)caKeyBytes, &caIdx, &gCaKey, caKeyLen);
-    if (ret != 0) {
-        LOGE("CA private key decoding failed with error: %d", ret);
-        goto cleanup;
-    }
+    caPkcs1Len = wc_GetPkcs8TraditionalOffset((byte*)caKeyBytes, &caIdx, (word32)caKeyLen);
+    if (caPkcs1Len < 0) { ret = caPkcs1Len; goto cleanup_locked; }
+    ret = wc_RsaPrivateKeyDecode((const byte*)caKeyBytes + caIdx, &caDerIdx,
+        &gCaKey, (word32)caPkcs1Len);
+    if (ret != 0) goto cleanup_locked;
 
-    ret = wc_RsaPrivateKeyDecode((const byte*)leafKeyBytes, &leafIdx, &gLeafKey, leafKeyLen);
-    if (ret != 0) {
-        LOGE("Leaf PKCS#1 private key decoding failed with error: %d", ret);
-        goto cleanup;
-    }
+    leafPkcs1Len = wc_GetPkcs8TraditionalOffset((byte*)leafKeyPkcs8Bytes, &leafIdx,
+        (word32)leafKeyPkcs8Len);
+    if (leafPkcs1Len < 0) { ret = leafPkcs1Len; goto cleanup_locked; }
+    ret = wc_RsaPrivateKeyDecode((const byte*)leafKeyPkcs8Bytes + leafIdx, &leafDerIdx,
+        &gLeafKey, (word32)leafPkcs1Len);
+    if (ret != 0) goto cleanup_locked;
 
-    gLeafKeyDer = malloc(leafKeyPkcs8Len);
-    if (!gLeafKeyDer) {
-        LOGE("Failed to allocate native memory for PKCS#8 Leaf key buffer!!");
-        ret = -1;
-        goto cleanup;
-    }
-    memcpy(gLeafKeyDer, leafKeyPkcs8Bytes, leafKeyPkcs8Len);
-    gLeafKeyDerLen = leafKeyPkcs8Len;
-
+    gLeafKeyDer = (byte*)malloc((size_t)leafKeyPkcs8Len);
+    if (gLeafKeyDer == NULL) { ret = MEMORY_E; goto cleanup_locked; }
+    memcpy(gLeafKeyDer, leafKeyPkcs8Bytes, (size_t)leafKeyPkcs8Len);
+    gLeafKeyDerLen = (int)leafKeyPkcs8Len;
     gKeysInitialized = 1;
-    LOGI("Native keys loaded and cached successfully");
+    LOGI("Installation-specific native keys loaded");
 
-cleanup:
+cleanup_locked:
+    if (ret != 0) {
+        if (gLeafKeyDer != NULL) {
+            memset(gLeafKeyDer, 0, gLeafKeyDerLen);
+            free(gLeafKeyDer);
+            gLeafKeyDer = NULL;
+            gLeafKeyDerLen = 0;
+        }
+        if (caInitialized) wc_FreeRsaKey(&gCaKey);
+        if (leafInitialized) wc_FreeRsaKey(&gLeafKey);
+        gKeysInitialized = 0;
+        LOGE("Native identity key loading failed: %d", ret);
+    }
+    pthread_mutex_unlock(&gCertGenMutex);
     (*env)->ReleaseByteArrayElements(env, caKeyArray, caKeyBytes, JNI_ABORT);
-    (*env)->ReleaseByteArrayElements(env, leafKeyArray, leafKeyBytes, JNI_ABORT);
     (*env)->ReleaseByteArrayElements(env, leafKeyPkcs8Array, leafKeyPkcs8Bytes, JNI_ABORT);
     return ret;
 }
@@ -272,73 +334,108 @@ cleanup:
 JNIEXPORT jbyteArray JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert(
     JNIEnv *env, jclass clazz, jstring hostStr, jbyteArray caCertArray, jint sigType) {
-
-    const char *host;
-    jbyte* caCertBytes;
+    const char *host = NULL;
+    jbyte *caCertBytes = NULL;
     jsize caCertLen;
-    jbyteArray result;
+    jbyteArray result = NULL;
     Cert cert;
     byte derBuffer[4096];
     WC_RNG rng;
-    int certSz;
-    int ret;
+    int certSz = -1;
+    int rngInitialized = 0;
 
-    if (!gKeysInitialized) {
-        return NULL;
-    }
-
-    host = (*env)->GetStringUTFChars(env, hostStr, 0);
-    caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
+    if (hostStr == NULL || caCertArray == NULL) return NULL;
+    host = (*env)->GetStringUTFChars(env, hostStr, NULL);
+    if (host == NULL) return NULL;
+    if (host[0] == '\0' || strlen(host) > 253) goto cleanup;
     caCertLen = (*env)->GetArrayLength(env, caCertArray);
-    result = NULL;
+    if (caCertLen <= 0 || caCertLen > 65536) goto cleanup;
+    caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
+    if (caCertBytes == NULL) goto cleanup;
+
+    pthread_mutex_lock(&gCertGenMutex);
+    if (!gKeysInitialized) {
+        pthread_mutex_unlock(&gCertGenMutex);
+        goto cleanup;
+    }
 
     wc_InitCert(&cert);
     strncpy(cert.subject.commonName, host, CTC_NAME_SIZE - 1);
     cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
     cert.isCA = 0;
+    cert.daysValid = 30;
     cert.sigType = (sigType == 1) ? CTC_SHA256wRSA : CTC_SHAwRSA;
 
-    ret = wc_InitRng(&rng);
-    if (ret != 0) goto cleanup;
-
-    wc_RNG_GenerateBlock(&rng, cert.serial, 4);
+    if (wc_InitRng(&rng) != 0) {
+        pthread_mutex_unlock(&gCertGenMutex);
+        goto cleanup;
+    }
+    rngInitialized = 1;
+    if (wc_RNG_GenerateBlock(&rng, cert.serial, 4) != 0) {
+        wc_FreeRng(&rng);
+        rngInitialized = 0;
+        pthread_mutex_unlock(&gCertGenMutex);
+        goto cleanup;
+    }
     cert.serial[0] &= 0x7F;
     if (cert.serial[0] == 0x00) cert.serial[0] = 0x01;
     cert.serialSz = 4;
-
     set_cert_alt_names(&cert, host);
 
-    pthread_mutex_lock(&gCertGenMutex);
-
-    ret = wc_SetIssuerBuffer(&cert, (const byte*)caCertBytes, caCertLen);
-    if (ret != 0) {
-        pthread_mutex_unlock(&gCertGenMutex);
+    if (wc_SetIssuerBuffer(&cert, (const byte*)caCertBytes, caCertLen) != 0) {
         wc_FreeRng(&rng);
+        rngInitialized = 0;
+        pthread_mutex_unlock(&gCertGenMutex);
         goto cleanup;
     }
-
     certSz = wc_MakeCert(&cert, derBuffer, sizeof(derBuffer), &gLeafKey, NULL, &rng);
-    if (certSz < 0) {
-        pthread_mutex_unlock(&gCertGenMutex);
-        wc_FreeRng(&rng);
-        goto cleanup;
+    if (certSz > 0) {
+        certSz = wc_SignCert(cert.bodySz, cert.sigType, derBuffer, sizeof(derBuffer),
+            &gCaKey, NULL, &rng);
     }
-
-    certSz = wc_SignCert(cert.bodySz, cert.sigType, derBuffer, sizeof(derBuffer), &gCaKey, NULL, &rng);
-
-    pthread_mutex_unlock(&gCertGenMutex);
     wc_FreeRng(&rng);
+    rngInitialized = 0;
+    pthread_mutex_unlock(&gCertGenMutex);
 
-    if (certSz < 0) goto cleanup;
-
+    if (certSz <= 0) goto cleanup;
     result = (*env)->NewByteArray(env, certSz);
-    (*env)->SetByteArrayRegion(env, result, 0, certSz, (jbyte*)derBuffer);
+    if (result != NULL) {
+        (*env)->SetByteArrayRegion(env, result, 0, certSz, (jbyte*)derBuffer);
+        if ((*env)->ExceptionCheck(env)) result = NULL;
+    }
 
 cleanup:
-    if (caCertBytes) (*env)->ReleaseByteArrayElements(env, caCertArray, caCertBytes, JNI_ABORT);
-    if (host) (*env)->ReleaseStringUTFChars(env, hostStr, host);
-
+    if (rngInitialized) wc_FreeRng(&rng);
+    if (caCertBytes != NULL) (*env)->ReleaseByteArrayElements(env, caCertArray, caCertBytes, JNI_ABORT);
+    if (host != NULL) (*env)->ReleaseStringUTFChars(env, hostStr, host);
     return result;
+}
+
+JNIEXPORT jint JNICALL
+Java_io_github_gohoski_wolfius_WolfClient_nativeLoadTrustStore(
+    JNIEnv *env, jclass clazz, jlong ctxPtr, jbyteArray pemArray) {
+    WOLFSSL_CTX* ctx = (WOLFSSL_CTX*)(unsigned long)ctxPtr;
+    if (ctx == NULL || pemArray == NULL) return BAD_FUNC_ARG;
+
+    jsize pemLen = (*env)->GetArrayLength(env, pemArray);
+    if (pemLen <= 0 || pemLen > 2 * 1024 * 1024) return BAD_FUNC_ARG;
+    jbyte* pemBytes = (*env)->GetByteArrayElements(env, pemArray, NULL);
+    if (pemBytes == NULL) return MEMORY_E;
+
+    int ret = wolfSSL_CTX_load_verify_buffer(
+        ctx, (const unsigned char*)pemBytes, (long)pemLen, WOLFSSL_FILETYPE_PEM);
+    (*env)->ReleaseByteArrayElements(env, pemArray, pemBytes, JNI_ABORT);
+
+    if (ret != WOLFSSL_SUCCESS) {
+        LOGE("Failed to load upstream CA bundle: %d", ret);
+        return ret;
+    }
+
+    wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
+    wolfSSL_CTX_set_verify_depth(ctx, 9);
+    LOGI("Loaded upstream CA bundle and enabled peer verification");
+    /* Java treats zero as success for this JNI initialization method. */
+    return 0;
 }
 
 JNIEXPORT jlong JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeCreateContext
@@ -365,36 +462,59 @@ JNIEXPORT jlong JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeCreateCo
 
     int ret = wolfSSL_CTX_set_cipher_list(ctx, modern_ciphers);
     if (ret != WOLFSSL_SUCCESS) {
-        LOGE("Failed to set modern cipher list on client context: %d", ret);
+        LOGE("Failed to set required modern cipher list: %d", ret);
+        wolfSSL_CTX_free(ctx);
+        return 0;
     }
 
-    wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_NONE, 0);
+    /* Fail closed until the Mozilla trust bundle is loaded. */
+    wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
     return (jlong)(unsigned long)ctx;
 }
 
 JNIEXPORT jlong JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeCreateSSL
   (JNIEnv *env, jclass clazz, jlong ctxPtr, jint fd, jstring hostStr) {
     WOLFSSL_CTX* ctx = (WOLFSSL_CTX*)(unsigned long)ctxPtr;
-    WOLFSSL* ssl = wolfSSL_new(ctx);
+    WOLFSSL* ssl;
+    if (ctx == NULL || fd < 0 || hostStr == NULL) return 0;
+    ssl = wolfSSL_new(ctx);
     if (ssl == NULL) return 0;
 
-    wolfSSL_set_fd(ssl, fd);
+    if (wolfSSL_set_fd(ssl, fd) != WOLFSSL_SUCCESS) {
+        wolfSSL_free(ssl);
+        return 0;
+    }
 
     const char *host = (*env)->GetStringUTFChars(env, hostStr, 0);
-    if (host != NULL) {
-        // Only append SNI if the host string is a domain name (contains non-numeric/non-dot characters)
-        int is_ip = 1;
-        int len = strlen(host);
-        for (int i = 0; i < len; i++) {
-            if (!((host[i] >= '0' && host[i] <= '9') || host[i] == '.' || host[i] == ':')) {
-                is_ip = 0;
-                break;
-            }
+    if (host == NULL) {
+        wolfSSL_free(ssl);
+        return 0;
+    }
+
+    struct in_addr ipv4;
+    struct in6_addr ipv6;
+    int is_ip = (inet_pton(AF_INET, host, &ipv4) == 1) ||
+                (inet_pton(AF_INET6, host, &ipv6) == 1);
+    int verifyNameRet;
+
+    if (is_ip) {
+        verifyNameRet = wolfSSL_check_ip_address(ssl, host);
+    } else {
+        int hostLen = (int)strlen(host);
+        if (hostLen <= 0 || hostLen > 253 ||
+            wolfSSL_UseSNI(ssl, WOLFSSL_SNI_HOST_NAME, host, (unsigned short)hostLen) != WOLFSSL_SUCCESS) {
+            (*env)->ReleaseStringUTFChars(env, hostStr, host);
+            wolfSSL_free(ssl);
+            return 0;
         }
-        if (!is_ip) {
-            wolfSSL_UseSNI(ssl, WOLFSSL_SNI_HOST_NAME, host, (unsigned short)len);
-        }
-        (*env)->ReleaseStringUTFChars(env, hostStr, host);
+        verifyNameRet = wolfSSL_check_domain_name(ssl, host);
+    }
+
+    (*env)->ReleaseStringUTFChars(env, hostStr, host);
+    if (verifyNameRet != WOLFSSL_SUCCESS) {
+        LOGE("Failed to configure upstream hostname verification");
+        wolfSSL_free(ssl);
+        return 0;
     }
 
     return (jlong)(unsigned long)ssl;
@@ -403,6 +523,7 @@ JNIEXPORT jlong JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeCreateSS
 JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeHandshake
   (JNIEnv *env, jclass clazz, jlong sslPtr) {
     WOLFSSL* ssl = (WOLFSSL*)(unsigned long)sslPtr;
+    if (ssl == NULL) return BAD_FUNC_ARG;
     int ret = wolfSSL_connect(ssl);
     if (ret != WOLFSSL_SUCCESS) {
         return wolfSSL_get_error(ssl, ret);
@@ -413,10 +534,16 @@ JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeHandshake
 JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeRead
   (JNIEnv *env, jclass clazz, jlong sslPtr, jbyteArray array, jint off, jint len) {
     WOLFSSL* ssl = (WOLFSSL*)(unsigned long)sslPtr;
-    jbyte* buf = (*env)->GetByteArrayElements(env, array, NULL);
-    if (buf == NULL) return -1;
+    jbyte* buf;
+    jsize arrayLen;
+    int result;
+    if (ssl == NULL || array == NULL) return BAD_FUNC_ARG;
+    arrayLen = (*env)->GetArrayLength(env, array);
+    if (off < 0 || len < 0 || off > arrayLen || len > arrayLen - off) return BAD_FUNC_ARG;
+    buf = (*env)->GetByteArrayElements(env, array, NULL);
+    if (buf == NULL) return MEMORY_E;
 
-    int result = wolfSSL_read(ssl, buf + off, len);
+    result = wolfSSL_read(ssl, buf + off, len);
 
     (*env)->ReleaseByteArrayElements(env, array, buf, 0);
     return result;
@@ -425,10 +552,16 @@ JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeRead
 JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeWrite
   (JNIEnv *env, jclass clazz, jlong sslPtr, jbyteArray array, jint off, jint len) {
     WOLFSSL* ssl = (WOLFSSL*)(unsigned long)sslPtr;
-    jbyte* buf = (*env)->GetByteArrayElements(env, array, NULL);
-    if (buf == NULL) return -1;
+    jbyte* buf;
+    jsize arrayLen;
+    int result;
+    if (ssl == NULL || array == NULL) return BAD_FUNC_ARG;
+    arrayLen = (*env)->GetArrayLength(env, array);
+    if (off < 0 || len < 0 || off > arrayLen || len > arrayLen - off) return BAD_FUNC_ARG;
+    buf = (*env)->GetByteArrayElements(env, array, NULL);
+    if (buf == NULL) return MEMORY_E;
 
-    int result = wolfSSL_write(ssl, buf + off, len);
+    result = wolfSSL_write(ssl, buf + off, len);
 
     (*env)->ReleaseByteArrayElements(env, array, buf, JNI_ABORT);
     return result;
@@ -448,15 +581,27 @@ JNIEXPORT jlong JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
     JNIEnv *env, jclass clazz, jstring hostStr, jbyteArray caCertArray, jint sigType) {
 
-    const char *host = hostStr ? (*env)->GetStringUTFChars(env, hostStr, 0) : "unknown";
-    jbyte* caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
-    jsize caCertLen = (*env)->GetArrayLength(env, caCertArray);
+    const char *host = NULL;
+    jbyte* caCertBytes = NULL;
+    jsize caCertLen = 0;
 
     Cert cert;
     byte derBuffer[4096];
     WC_RNG rng;
     int certSz = -1;
     int ret;
+
+    if (hostStr == NULL || caCertArray == NULL) return 0;
+    host = (*env)->GetStringUTFChars(env, hostStr, NULL);
+    if (host == NULL) return 0;
+    if (host[0] == '\0' || strlen(host) > 253) {
+        (*env)->ReleaseStringUTFChars(env, hostStr, host);
+        return 0;
+    }
+    caCertLen = (*env)->GetArrayLength(env, caCertArray);
+    if (caCertLen <= 0 || caCertLen > 65536) goto error;
+    caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
+    if (caCertBytes == NULL) goto error;
 
     if (!gKeysInitialized || !gLeafKeyDer) {
         LOGE("Keys or PKCS#8 buffer not initialized!!");
@@ -467,6 +612,7 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
     strncpy(cert.subject.commonName, host, CTC_NAME_SIZE - 1);
     cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
     cert.isCA = 0;
+    cert.daysValid = 30;
     cert.sigType = (sigType == 1) ? CTC_SHA256wRSA : CTC_SHAwRSA;
 
     ret = wc_InitRng(&rng);
@@ -475,7 +621,10 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
         goto error;
     }
 
-    wc_RNG_GenerateBlock(&rng, cert.serial, 4);
+    if (wc_RNG_GenerateBlock(&rng, cert.serial, 4) != 0) {
+        wc_FreeRng(&rng);
+        goto error;
+    }
     cert.serial[0] &= 0x7F;
     if (cert.serial[0] == 0x00) cert.serial[0] = 0x01;
     cert.serialSz = 4;
@@ -531,7 +680,7 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
     }
 
     (*env)->ReleaseByteArrayElements(env, caCertArray, caCertBytes, JNI_ABORT);
-    if (hostStr) (*env)->ReleaseStringUTFChars(env, hostStr, host);
+    if (host != NULL) (*env)->ReleaseStringUTFChars(env, hostStr, host);
 
     return (jlong)(unsigned long)local_ctx;
 
@@ -551,13 +700,17 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerSSLFromContext(
     WOLFSSL* ssl = wolfSSL_new(ctx);
     if (ssl == NULL) return 0;
 
-    wolfSSL_set_fd(ssl, fd);
+    if (fd < 0 || wolfSSL_set_fd(ssl, fd) != WOLFSSL_SUCCESS) {
+        wolfSSL_free(ssl);
+        return 0;
+    }
     return (jlong)(unsigned long)ssl;
 }
 
 JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeAccept
   (JNIEnv *env, jclass clazz, jlong sslPtr) {
     WOLFSSL* ssl = (WOLFSSL*)(unsigned long)sslPtr;
+    if (ssl == NULL) return BAD_FUNC_ARG;
     int ret = wolfSSL_accept(ssl);
     if (ret != WOLFSSL_SUCCESS) {
         return wolfSSL_get_error(ssl, ret);
@@ -567,6 +720,7 @@ JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeAccept
 
 static const JNINativeMethod gMethods[] = {
     { "nativeCreateContext", "()J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateContext },
+    { "nativeLoadTrustStore", "(J[B)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeLoadTrustStore },
     { "nativeCreateSSL", "(JILjava/lang/String;)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateSSL },
     { "nativeCreateServerContext", "(Ljava/lang/String;[BI)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext },
     { "nativeCreateServerSSLFromContext", "(IJ)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerSSLFromContext },
@@ -576,7 +730,8 @@ static const JNINativeMethod gMethods[] = {
     { "nativeWrite", "(J[BII)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeWrite },
     { "nativeFreeSSL", "(J)V", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeFreeSSL },
     { "nativeFreeContext", "(J)V", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeFreeContext },
-    { "nativeLoadKeys", "([B[B[B)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys },
+    { "nativeGenerateCaCertificate", "([B)[B", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateCaCertificate },
+    { "nativeLoadKeys", "([B[B)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys },
     { "nativeGenerateMitmCert", "(Ljava/lang/String;[BI)[B", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert },
     { "nativePeekFirstByte", "(I)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativePeekFirstByte },
     { "nativePeekAndParseSNI", "(I)Ljava/lang/String;", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativePeekAndParseSNI },

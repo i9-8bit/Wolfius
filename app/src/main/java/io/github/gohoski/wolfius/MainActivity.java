@@ -60,9 +60,6 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         WolfSSLSocketFactory customFactory = new WolfSSLSocketFactory();
         HttpsURLConnection.setDefaultSSLSocketFactory(customFactory);
-        HttpsURLConnection.setDefaultHostnameVerifier(new HostnameVerifier() {
-            @Override public boolean verify(String hostname, SSLSession session) { return true; }
-        });
         toggleButton = (ToggleButton) findViewById(R.id.toggle);
         btnSettings = (ImageButton) findViewById(R.id.settings);
         btnAbout = (ImageButton) findViewById(R.id.about);
@@ -360,10 +357,7 @@ public class MainActivity extends Activity {
                     java.io.File targetFile = new java.io.File("/system/etc/security/cacerts/" + hash + ".0");
                     if (targetFile.exists()) {
                         String systemFileHash = MitmKeyStoreManager.getFileSha256(targetFile);
-                        java.io.InputStream is = getAssets().open("ca_cert.pem");
-                        byte[] pemBuffer = new byte[is.available()];
-                        is.read(pemBuffer);
-                        is.close();
+                        byte[] pemBuffer = MitmKeyStoreManager.getInstance().getCaCertificatePemBytes();
                         String expectedHash = MitmKeyStoreManager.getBytesSha256(pemBuffer);
                         verificationSuccess = systemFileHash.equals(expectedHash);
                     }

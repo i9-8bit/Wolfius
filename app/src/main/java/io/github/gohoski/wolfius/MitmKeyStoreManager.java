@@ -17,11 +17,13 @@ import java.net.Socket;
 import java.security.KeyFactory;
 import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.security.Signature;
 import java.security.Principal;
 import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -73,14 +75,54 @@ class MitmKeyStoreManager {
 
     private MitmKeyStoreManager(Context context) throws Exception {
         try {
-            caCertDer = readAsset(context, "ca_cert.der");
-            byte[] caKeyPkcs1Der = readAsset(context, "ca_key_pkcs1.der");
-            byte[] leafKeyPkcs1Der = readAsset(context, "leaf_key_pkcs1.der");
-            byte[] leafKeyPkcs8Der = readAsset(context, "leaf_key_pkcs8.der");
+            byte[] upstreamTrustBundle = readAsset(context, "upstream-ca-bundle.pem");
+            int trustResult = WolfClient.nativeLoadTrustStore(WolfClient.globalCtxPtr, upstreamTrustBundle);
+            if (trustResult != 0) {
+                throw new Exception("Failed to load upstream CA trust bundle. Error code: " + trustResult);
+            }
 
-            int ret = WolfClient.nativeLoadKeys(caKeyPkcs1Der, leafKeyPkcs1Der, leafKeyPkcs8Der);
+            File identityDir = new File(context.getFilesDir(), "wolfius-identity");
+            if (!identityDir.exists() && !identityDir.mkdirs()) {
+                throw new Exception("Unable to create private identity directory");
+            }
+            File caKeyFile = new File(identityDir, "ca-key.pk8");
+            File leafKeyFile = new File(identityDir, "leaf-key.pk8");
+            File caCertFile = new File(identityDir, "ca-cert.der");
+
+            if (!caKeyFile.isFile() || !leafKeyFile.isFile() || !caCertFile.isFile()) {
+                caKeyFile.delete();
+                leafKeyFile.delete();
+                caCertFile.delete();
+
+                java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("RSA");
+                generator.initialize(2048);
+                java.security.KeyPair caPair = generator.generateKeyPair();
+                java.security.KeyPair leafPair = generator.generateKeyPair();
+                byte[] newCaKey = caPair.getPrivate().getEncoded();
+                byte[] newLeafKey = leafPair.getPrivate().getEncoded();
+                byte[] newCaCert = WolfClient.nativeGenerateCaCertificate(newCaKey);
+                if (newCaCert == null || newCaCert.length == 0) {
+                    throw new Exception("Unable to generate this installation's CA certificate");
+                }
+                writePrivateFile(caKeyFile, newCaKey);
+                writePrivateFile(leafKeyFile, newLeafKey);
+                writePrivateFile(caCertFile, newCaCert);
+                Arrays.fill(newCaKey, (byte) 0);
+                Arrays.fill(newLeafKey, (byte) 0);
+                context.getSharedPreferences("Wolfius", Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean("root_ca_installed", false)
+                        .putBoolean("installation_pending_reboot", false)
+                        .commit();
+            }
+
+            byte[] caKeyPkcs8Der = readPrivateFile(caKeyFile);
+            byte[] leafKeyPkcs8Der = readPrivateFile(leafKeyFile);
+            caCertDer = readPrivateFile(caCertFile);
+
+            int ret = WolfClient.nativeLoadKeys(caKeyPkcs8Der, leafKeyPkcs8Der);
             if (ret != 0) {
-                throw new Exception("Failed to decode keys natively. Error code: " + ret);
+                throw new Exception("Failed to load installation-specific keys natively. Error code: " + ret);
             }
 
             PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(leafKeyPkcs8Der);
@@ -89,6 +131,26 @@ class MitmKeyStoreManager {
 
             certFactory = CertificateFactory.getInstance("X.509");
             caCertificate = (X509Certificate) certFactory.generateCertificate(new ByteArrayInputStream(caCertDer));
+            caCertificate.checkValidity();
+            if (caCertificate.getBasicConstraints() < 0) {
+                throw new Exception("Persisted Wolfius certificate is not a CA certificate");
+            }
+
+            // Detect truncated, mismatched, or corrupted persisted CA identity files
+            // before attempting to install the trust anchor.
+            PrivateKey caPrivateKey = kf.generatePrivate(new PKCS8EncodedKeySpec(caKeyPkcs8Der));
+            Signature identityCheck = Signature.getInstance("SHA256withRSA");
+            byte[] identityChallenge = "Wolfius CA identity check v1".getBytes("US-ASCII");
+            identityCheck.initSign(caPrivateKey);
+            identityCheck.update(identityChallenge);
+            byte[] identityProof = identityCheck.sign();
+            identityCheck.initVerify(caCertificate.getPublicKey());
+            identityCheck.update(identityChallenge);
+            if (!identityCheck.verify(identityProof)) {
+                throw new Exception("Persisted CA private key does not match its certificate");
+            }
+            Arrays.fill(caKeyPkcs8Der, (byte) 0);
+            Arrays.fill(leafKeyPkcs8Der, (byte) 0);
 
             updateSigType(context);
 
@@ -197,6 +259,62 @@ class MitmKeyStoreManager {
         return parts[parts.length - 2] + "." + parts[parts.length - 1];
     }
 
+    private static void writePrivateFile(File target, byte[] data) throws Exception {
+        File temp = new File(target.getParentFile(), target.getName() + ".tmp");
+        FileOutputStream out = new FileOutputStream(temp);
+        try {
+            out.write(data);
+            out.flush();
+            out.getFD().sync();
+        } finally {
+            out.close();
+        }
+        if (!temp.renameTo(target)) {
+            temp.delete();
+            throw new Exception("Unable to persist private identity material");
+        }
+        // App-internal files inherit the private permissions of the application data directory.
+    }
+
+    private static byte[] readPrivateFile(File file) throws Exception {
+        if (file == null || !file.isFile() || file.length() <= 0 || file.length() > 16384) {
+            throw new Exception("Persisted identity file is missing or has an invalid size");
+        }
+        FileInputStream in = new FileInputStream(file);
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            return out.toByteArray();
+        } finally { in.close(); }
+    }
+
+    byte[] getCaCertificatePemBytes() throws Exception {
+        String base64 = encodeBase64(caCertDer);
+        StringBuilder pem = new StringBuilder("-----BEGIN CERTIFICATE-----\n");
+        for (int i = 0; i < base64.length(); i += 64) {
+            pem.append(base64.substring(i, Math.min(i + 64, base64.length()))).append('\n');
+        }
+        pem.append("-----END CERTIFICATE-----\n");
+        return pem.toString().getBytes("US-ASCII");
+    }
+
+    private static String encodeBase64(byte[] data) {
+        final char[] alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray();
+        StringBuilder out = new StringBuilder(((data.length + 2) / 3) * 4);
+        for (int i = 0; i < data.length; i += 3) {
+            int a = data[i] & 255;
+            int b = i + 1 < data.length ? data[i + 1] & 255 : 0;
+            int c = i + 2 < data.length ? data[i + 2] & 255 : 0;
+            out.append(alphabet[a >>> 2]);
+            out.append(alphabet[((a & 3) << 4) | (b >>> 4)]);
+            out.append(i + 1 < data.length ? alphabet[((b & 15) << 2) | (c >>> 6)] : '=');
+            out.append(i + 2 < data.length ? alphabet[c & 63] : '=');
+        }
+        return out.toString();
+    }
+
     private byte[] readAsset(Context context, String name) throws Exception {
         InputStream is = context.getAssets().open(name);
         try {
@@ -275,6 +393,22 @@ class MitmKeyStoreManager {
         return null;
     }
 
+    private static boolean isSameCertificate(File file, X509Certificate expected) {
+        try {
+            FileInputStream input = new FileInputStream(file);
+            try {
+                X509Certificate actual = (X509Certificate) CertificateFactory.getInstance("X.509")
+                        .generateCertificate(input);
+                return MessageDigest.isEqual(actual.getEncoded(), expected.getEncoded());
+            } finally {
+                input.close();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not verify legacy CA file before cleanup", e);
+            return false;
+        }
+    }
+
     static String getFileSha256(File file) {
         if (file == null || !file.exists()) return "";
         try {
@@ -330,6 +464,28 @@ class MitmKeyStoreManager {
         }
     }
 
+    private static void removeLegacyCertificateFromKeyStore(KeyStore keystore, Context context,
+            CertificateFactory certificateFactory) throws Exception {
+        X509Certificate legacyCertificate;
+        InputStream legacyInput = context.getAssets().open("legacy_ca_cert.pem");
+        try {
+            legacyCertificate = (X509Certificate) certificateFactory.generateCertificate(legacyInput);
+        } finally {
+            legacyInput.close();
+        }
+
+        java.util.Enumeration<String> aliases = keystore.aliases();
+        while (aliases.hasMoreElements()) {
+            String alias = aliases.nextElement();
+            java.security.cert.Certificate installed = keystore.getCertificate(alias);
+            if (installed instanceof X509Certificate
+                    && MessageDigest.isEqual(installed.getEncoded(), legacyCertificate.getEncoded())) {
+                keystore.deleteEntry(alias);
+                Log.i(TAG, "Removed the exact legacy shared Wolfius CA entry from the pre-Android-4 trust store");
+            }
+        }
+    }
+
     static boolean installRootCa(Context context) {
         try {
             init(context);
@@ -341,9 +497,7 @@ class MitmKeyStoreManager {
         if (SettingsActivity.SDK >= 14) {
             try {
                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
-                InputStream certInput = context.getAssets().open("ca_cert.der");
-                X509Certificate caCert = (X509Certificate) cf.generateCertificate(certInput);
-                certInput.close();
+                X509Certificate caCert = getInstance().getCaCertificate();
 
                 String hash = getSubjectHashOld(caCert);
                 if (hash == null) {
@@ -354,6 +508,23 @@ class MitmKeyStoreManager {
                 File targetFile = new File("/system/etc/security/cacerts/" + hash + ".0");
                 String originalHash = targetFile.exists() ? getFileSha256(targetFile) : "";
 
+                // Remove the previously bundled shared CA only when the installed
+                // certificate exactly matches that known legacy public certificate.
+                X509Certificate legacyCa = null;
+                InputStream legacyInput = context.getAssets().open("legacy_ca_cert.pem");
+                try {
+                    legacyCa = (X509Certificate) cf.generateCertificate(legacyInput);
+                } finally {
+                    legacyInput.close();
+                }
+                String legacyHash = getSubjectHashOld(legacyCa);
+                File legacyTarget = new File("/system/etc/security/cacerts/" + legacyHash + ".0");
+                if (legacyTarget.exists() && isSameCertificate(legacyTarget, legacyCa)) {
+                    // The root remount script below removes this stale, compromised trust anchor.
+                } else {
+                    legacyTarget = null;
+                }
+
                 SharedPreferences prefs = context.getSharedPreferences("Wolfius", Context.MODE_PRIVATE);
                 SharedPreferences.Editor editor = prefs.edit();
                 editor.putString("original_hash", originalHash);
@@ -361,7 +532,7 @@ class MitmKeyStoreManager {
                 editor.commit();
                 SettingsBackup.backup(context);
 
-                byte[] pemBytes = getInstance().readAsset(context, "ca_cert.pem");
+                byte[] pemBytes = getInstance().getCaCertificatePemBytes();
 
                 File tempPemFile = new File(context.getFilesDir(), hash + ".0.temp");
                 FileOutputStream fos = new FileOutputStream(tempPemFile);
@@ -377,6 +548,9 @@ class MitmKeyStoreManager {
 
                 StringBuilder script = new StringBuilder();
                 script.append("mount -o remount,rw ").append(blockDevice).append(" /system\n");
+                if (legacyTarget != null) {
+                    script.append("rm -f ").append(legacyTarget.getAbsolutePath()).append("\n");
+                }
                 script.append("mount -o rw,remount ").append(blockDevice).append(" /system\n");
                 script.append("dd if=").append(tempPemFile.getAbsolutePath()).append(" of=/system/etc/security/cacerts/").append(hash).append(".0\n");
                 script.append("chmod 644 /system/etc/security/cacerts/").append(hash).append(".0\n");
@@ -429,10 +603,10 @@ class MitmKeyStoreManager {
                 }
 
                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
-                InputStream certInput = context.getAssets().open("ca_cert.der");
-                X509Certificate caCert = (X509Certificate) cf.generateCertificate(certInput);
-                certInput.close();
+                X509Certificate caCert = getInstance().getCaCertificate();
 
+                // Do not leave the old globally shared CA trusted after migration.
+                removeLegacyCertificateFromKeyStore(keystore, context, cf);
                 keystore.setCertificateEntry("wolfius", caCert);
 
                 File tempBks = new File(context.getFilesDir(), "cacerts.bks.temp");

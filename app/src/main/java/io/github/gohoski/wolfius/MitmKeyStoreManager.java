@@ -240,11 +240,7 @@ class MitmKeyStoreManager {
             temp.delete();
             throw new Exception("Unable to persist private identity material");
         }
-        target.setReadable(false, false);
-        target.setWritable(false, false);
-        target.setExecutable(false, false);
-        target.setReadable(true, true);
-        target.setWritable(true, true);
+        // App-internal files inherit the private permissions of the application data directory.
     }
 
     private static byte[] readPrivateFile(File file) throws Exception {

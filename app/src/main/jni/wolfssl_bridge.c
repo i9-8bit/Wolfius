@@ -186,25 +186,31 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGetOriginalDst(JNIEnv *env, jcla
 
 
 JNIEXPORT jbyteArray JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateCaCertificate(
     JNIEnv *env, jclass clazz, jbyteArray caKeyPkcs8Array) {
     if (caKeyPkcs8Array == NULL) return NULL;
+    jsize keyArrayLen = (*env)->GetArrayLength(env, caKeyPkcs8Array);
+    if (keyArrayLen <= 0 || keyArrayLen > 16384) return NULL;
+
     jbyte* keyBytes = (*env)->GetByteArrayElements(env, caKeyPkcs8Array, NULL);
     if (keyBytes == NULL) return NULL;
     word32 keyIdx = 0;
     int keyLen = wc_GetPkcs8TraditionalOffset((byte*)keyBytes, &keyIdx,
-        (word32)(*env)->GetArrayLength(env, caKeyPkcs8Array));
+        (word32)keyArrayLen);
     RsaKey caKey;
     WC_RNG rng;
     Cert cert;
     byte der[4096];
     int certLen = -1;
+    int initRet;
     jbyteArray result = NULL;
     int keyInitialized = 0;
     int rngInitialized = 0;
 
     if (keyLen < 0) goto done;
-    wc_InitRsaKey(&caKey, NULL);
+    initRet = wc_InitRsaKey(&caKey, NULL);
+    if (initRet != 0) goto done;
     keyInitialized = 1;
     {
         word32 derIdx = 0;
@@ -228,14 +234,18 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateCaCertificate(
     certLen = wc_MakeSelfCert(&cert, der, sizeof(der), &caKey, &rng);
     if (certLen <= 0) goto done;
     result = (*env)->NewByteArray(env, certLen);
-    if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, certLen, (jbyte*)der);
+    if (result != NULL) {
+        (*env)->SetByteArrayRegion(env, result, 0, certLen, (jbyte*)der);
+        if ((*env)->ExceptionCheck(env)) result = NULL;
+    }
 
-done:
+ done:
     if (rngInitialized) wc_FreeRng(&rng);
     if (keyInitialized) wc_FreeRsaKey(&caKey);
     (*env)->ReleaseByteArrayElements(env, caKeyPkcs8Array, keyBytes, JNI_ABORT);
     return result;
 }
+
 
 JNIEXPORT jint JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys(
@@ -408,13 +418,10 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeLoadTrustStore(
     WOLFSSL_CTX* ctx = (WOLFSSL_CTX*)(unsigned long)ctxPtr;
     if (ctx == NULL || pemArray == NULL) return BAD_FUNC_ARG;
 
+    jsize pemLen = (*env)->GetArrayLength(env, pemArray);
+    if (pemLen <= 0 || pemLen > 2 * 1024 * 1024) return BAD_FUNC_ARG;
     jbyte* pemBytes = (*env)->GetByteArrayElements(env, pemArray, NULL);
     if (pemBytes == NULL) return MEMORY_E;
-    jsize pemLen = (*env)->GetArrayLength(env, pemArray);
-    if (pemLen <= 0) {
-        (*env)->ReleaseByteArrayElements(env, pemArray, pemBytes, JNI_ABORT);
-        return BAD_FUNC_ARG;
-    }
 
     int ret = wolfSSL_CTX_load_verify_buffer(
         ctx, (const unsigned char*)pemBytes, (long)pemLen, WOLFSSL_FILETYPE_PEM);

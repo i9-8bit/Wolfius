@@ -107,6 +107,19 @@ def main():
             "JNI registration for CA certificate generation is missing")
     require('"nativeLoadKeys", "([B[B)I"' in native,
             "JNI registration for identity loading is missing")
+    for symbol in (
+        "nativeCreateContext", "nativeLoadTrustStore", "nativeCreateSSL",
+        "nativeCreateServerContext", "nativeCreateServerSSLFromContext",
+        "nativeHandshake", "nativeAccept", "nativeRead", "nativeWrite",
+        "nativeFreeSSL", "nativeFreeContext", "nativeGenerateCaCertificate",
+        "nativeLoadKeys", "nativeGenerateMitmCert", "nativePeekFirstByte",
+        "nativePeekAndParseSNI", "nativeGetOriginalDst"
+    ):
+        require(native.count("Java_io_github_gohoski_wolfius_WolfClient_" + symbol) >= 2,
+                "JNI method is registered but its native definition is missing: " + symbol)
+    require(native.count("static byte* gLeafKeyDer = NULL;") == 1
+            and native.count("static int gLeafKeyDerLen = 0;") == 1,
+            "Native leaf-key globals must be declared exactly once")
 
     print("Wolfius static security regression checks passed.")
 

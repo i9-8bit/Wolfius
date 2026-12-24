@@ -44,6 +44,18 @@ def main():
             "Native upstream CA trust bundle loader is missing")
     require("wolfSSL_check_domain_name(ssl, host)" in native,
             "DNS hostname verification is missing")
+    require("wolfSSL_CTX_free(ctx);" in native and "return 0;" in native,
+            "Client context must fail closed when required cipher configuration fails")
+    require("caKeyLen > 16384 || leafKeyPkcs8Len > 16384" in native,
+            "Native identity loader is missing key input size limits")
+    require("caKeyArray == NULL || leafKeyPkcs8Array == NULL" in native,
+            "Native identity loader does not reject null JNI key arrays")
+    require("off > arrayLen || len > arrayLen - off" in native,
+            "Native read/write methods do not validate Java byte-array bounds")
+    require("ssl == NULL || array == NULL" in native,
+            "Native read/write methods do not reject null SSL or byte-array inputs")
+    require("host[0] == '\\\\0' || strlen(host) > 253" in native,
+            "Local certificate generation does not validate hostname length")
     require("wolfSSL_check_ip_address(ssl, host)" in native,
             "IP address verification is missing")
     require("wolfSSL_UseSNI(ssl, WOLFSSL_SNI_HOST_NAME" in native,

@@ -74,6 +74,9 @@ def main():
             "Persisted identity writes are not synced before atomic rename")
     require("file.length() > 16384" in manager,
             "Persisted identity reads are missing a size limit")
+    require("Arrays.fill(caKeyPkcs8Der, (byte) 0)" in manager and
+            "Arrays.fill(leafKeyPkcs8Der, (byte) 0)" in manager,
+            "Temporary Java private-key byte arrays are not cleared after loading")
     require("nativeGenerateCaCertificate" in manager and "nativeLoadKeys" in manager,
             "Generated CA certificate/key loading path is incomplete")
     require("getCaCertificatePemBytes()" in manager,

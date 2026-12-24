@@ -20,73 +20,49 @@
 #include <stdlib.h>
 
 static void set_cert_alt_names(Cert* cert, const char* host) {
-#ifdef WOLFSSL_ALT_NAMES
-    int hostLen = (int)strlen(host);
-    int is_ip = 1;
-    for (int i = 0; i < hostLen; i++) {
-        if (!((host[i] >= '0' && host[i] <= '9') || host[i] == '.')) {
-            is_ip = 0;
-            break;
-        }
+    byte ipBytes[16];
+    int ipLen = 0;
+    int hostLen;
+    int seqLen;
+    int idx = 0;
+    struct in_addr ipv4;
+    struct in6_addr ipv6;
+
+    if (cert == NULL || host == NULL) return;
+    hostLen = (int)strlen(host);
+    if (hostLen <= 0 || hostLen > 253) return;
+
+    if (inet_pton(AF_INET, host, &ipv4) == 1) {
+        memcpy(ipBytes, &ipv4, 4);
+        ipLen = 4;
+    } else if (inet_pton(AF_INET6, host, &ipv6) == 1) {
+        memcpy(ipBytes, &ipv6, 16);
+        ipLen = 16;
     }
 
-    if (is_ip) {
-        unsigned int a, b, c, d;
-        if (sscanf(host, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
-            byte ipBytes[4] = { (byte)a, (byte)b, (byte)c, (byte)d };
-            int seqLen = 2 + 4; // Tag 0x87 (1 byte) + Len (1 byte) + 4 bytes IP
-            int idx = 0;
-
-            cert->altNames[idx++] = 0x30; // ASN.1 SEQUENCE
-            if (seqLen < 128) {
-                cert->altNames[idx++] = (byte)seqLen;
-            } else {
-                cert->altNames[idx++] = 0x81;
-                cert->altNames[idx++] = (byte)seqLen;
-            }
-            cert->altNames[idx++] = 0x87; // ASN.1 GeneralName tag: iPAddress
-            cert->altNames[idx++] = 4;
-            memcpy(cert->altNames + idx, ipBytes, 4);
-            idx += 4;
-            cert->altNamesSz = idx;
-        }
+    cert->altNamesSz = 0;
+    cert->altNames[idx++] = 0x30; /* GeneralNames SEQUENCE */
+    if (ipLen > 0) {
+        seqLen = 2 + ipLen;
+        cert->altNames[idx++] = (byte)seqLen;
+        cert->altNames[idx++] = 0x87; /* iPAddress */
+        cert->altNames[idx++] = (byte)ipLen;
+        memcpy(cert->altNames + idx, ipBytes, ipLen);
+        idx += ipLen;
     } else {
-        char wildcardHost[256];
-        const char* dot = strchr(host, '.');
-        if (dot != NULL && strchr(dot + 1, '.') != NULL) {
-            snprintf(wildcardHost, sizeof(wildcardHost), "*%s", dot);
-        } else {
-            snprintf(wildcardHost, sizeof(wildcardHost), "*.%s", host);
-        }
-        int wildcardLen = (int)strlen(wildcardHost);
-
-        int dns1Len = 2 + hostLen;     //Tag 0x82 + Len + host
-        int dns2Len = 2 + wildcardLen; //Tag 0x82 + Len + wildcardHost
-        int seqLen = dns1Len + dns2Len;
-
-        int idx = 0;
-        cert->altNames[idx++] = 0x30; // ASN.1 SEQUENCE
+        seqLen = 2 + hostLen;
         if (seqLen < 128) {
             cert->altNames[idx++] = (byte)seqLen;
         } else {
-            cert->altNames[idx++] = 0x81; // ASN.1 Long form length header
+            cert->altNames[idx++] = 0x81;
             cert->altNames[idx++] = (byte)seqLen;
         }
-
-        //tag 0x82 = dNSName in ASN.1 GeneralName
-        cert->altNames[idx++] = 0x82;
+        cert->altNames[idx++] = 0x82; /* dNSName */
         cert->altNames[idx++] = (byte)hostLen;
         memcpy(cert->altNames + idx, host, hostLen);
         idx += hostLen;
-
-        cert->altNames[idx++] = 0x82;
-        cert->altNames[idx++] = (byte)wildcardLen;
-        memcpy(cert->altNames + idx, wildcardHost, wildcardLen);
-        idx += wildcardLen;
-
-        cert->altNamesSz = idx;
     }
-#endif
+    cert->altNamesSz = idx;
 }
 
 static RsaKey gCaKey;
@@ -380,6 +356,7 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert(
     strncpy(cert.subject.commonName, host, CTC_NAME_SIZE - 1);
     cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
     cert.isCA = 0;
+    cert.daysValid = 30;
     cert.sigType = (sigType == 1) ? CTC_SHA256wRSA : CTC_SHAwRSA;
 
     if (wc_InitRng(&rng) != 0) {
@@ -630,6 +607,7 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
     strncpy(cert.subject.commonName, host, CTC_NAME_SIZE - 1);
     cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
     cert.isCA = 0;
+    cert.daysValid = 30;
     cert.sigType = (sigType == 1) ? CTC_SHA256wRSA : CTC_SHAwRSA;
 
     ret = wc_InitRng(&rng);

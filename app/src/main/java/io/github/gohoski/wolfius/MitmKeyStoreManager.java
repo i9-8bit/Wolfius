@@ -17,6 +17,7 @@ import java.net.Socket;
 import java.security.KeyFactory;
 import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.security.Signature;
 import java.security.Principal;
 import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
@@ -127,6 +128,24 @@ class MitmKeyStoreManager {
 
             certFactory = CertificateFactory.getInstance("X.509");
             caCertificate = (X509Certificate) certFactory.generateCertificate(new ByteArrayInputStream(caCertDer));
+            caCertificate.checkValidity();
+            if (caCertificate.getBasicConstraints() < 0) {
+                throw new Exception("Persisted Wolfius certificate is not a CA certificate");
+            }
+
+            // Detect truncated, mismatched, or corrupted persisted CA identity files
+            // before attempting to install the trust anchor.
+            PrivateKey caPrivateKey = kf.generatePrivate(new PKCS8EncodedKeySpec(caKeyPkcs8Der));
+            Signature identityCheck = Signature.getInstance("SHA256withRSA");
+            byte[] identityChallenge = "Wolfius CA identity check v1".getBytes("US-ASCII");
+            identityCheck.initSign(caPrivateKey);
+            identityCheck.update(identityChallenge);
+            byte[] identityProof = identityCheck.sign();
+            identityCheck.initVerify(caCertificate.getPublicKey());
+            identityCheck.update(identityChallenge);
+            if (!identityCheck.verify(identityProof)) {
+                throw new Exception("Persisted CA private key does not match its certificate");
+            }
 
             updateSigType(context);
 
@@ -238,7 +257,13 @@ class MitmKeyStoreManager {
     private static void writePrivateFile(File target, byte[] data) throws Exception {
         File temp = new File(target.getParentFile(), target.getName() + ".tmp");
         FileOutputStream out = new FileOutputStream(temp);
-        try { out.write(data); out.flush(); } finally { out.close(); }
+        try {
+            out.write(data);
+            out.flush();
+            out.getFD().sync();
+        } finally {
+            out.close();
+        }
         if (!temp.renameTo(target)) {
             temp.delete();
             throw new Exception("Unable to persist private identity material");
@@ -247,6 +272,9 @@ class MitmKeyStoreManager {
     }
 
     private static byte[] readPrivateFile(File file) throws Exception {
+        if (file == null || !file.isFile() || file.length() <= 0 || file.length() > 16384) {
+            throw new Exception("Persisted identity file is missing or has an invalid size");
+        }
         FileInputStream in = new FileInputStream(file);
         try {
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();

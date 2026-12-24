@@ -186,7 +186,6 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGetOriginalDst(JNIEnv *env, jcla
 
 
 JNIEXPORT jbyteArray JNICALL
-JNIEXPORT jbyteArray JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateCaCertificate(
     JNIEnv *env, jclass clazz, jbyteArray caKeyPkcs8Array) {
     if (caKeyPkcs8Array == NULL) return NULL;

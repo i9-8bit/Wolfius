@@ -11,6 +11,7 @@ class WolfClient {
     static final long globalCtxPtr;// Points to the global native WOLFSSL_CTX client structure used for all outbound upgraded handshakes
 
     public static native long nativeCreateContext();
+    public static native int nativeLoadTrustStore(long ctxPtr, byte[] pemBundle);
     public static native long nativeCreateSSL(long ctxPtr, int fd, String host);
     public static native long nativeCreateServerContext(String host, byte[] caCertDer, int sigType);
     public static native long nativeCreateServerSSLFromContext(int fd, long ctxPtr);

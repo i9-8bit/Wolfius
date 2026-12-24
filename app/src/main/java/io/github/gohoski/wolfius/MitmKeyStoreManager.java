@@ -23,6 +23,7 @@ import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -106,6 +107,8 @@ class MitmKeyStoreManager {
                 writePrivateFile(caKeyFile, newCaKey);
                 writePrivateFile(leafKeyFile, newLeafKey);
                 writePrivateFile(caCertFile, newCaCert);
+                Arrays.fill(newCaKey, (byte) 0);
+                Arrays.fill(newLeafKey, (byte) 0);
                 context.getSharedPreferences("Wolfius", Context.MODE_PRIVATE)
                         .edit()
                         .putBoolean("root_ca_installed", false)
@@ -146,6 +149,8 @@ class MitmKeyStoreManager {
             if (!identityCheck.verify(identityProof)) {
                 throw new Exception("Persisted CA private key does not match its certificate");
             }
+            Arrays.fill(caKeyPkcs8Der, (byte) 0);
+            Arrays.fill(leafKeyPkcs8Der, (byte) 0);
 
             updateSigType(context);
 

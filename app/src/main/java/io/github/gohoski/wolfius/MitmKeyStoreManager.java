@@ -79,14 +79,41 @@ class MitmKeyStoreManager {
                 throw new Exception("Failed to load upstream CA trust bundle. Error code: " + trustResult);
             }
 
-            caCertDer = readAsset(context, "ca_cert.der");
-            byte[] caKeyPkcs1Der = readAsset(context, "ca_key_pkcs1.der");
-            byte[] leafKeyPkcs1Der = readAsset(context, "leaf_key_pkcs1.der");
-            byte[] leafKeyPkcs8Der = readAsset(context, "leaf_key_pkcs8.der");
+            File identityDir = new File(context.getFilesDir(), "wolfius-identity");
+            if (!identityDir.exists() && !identityDir.mkdirs()) {
+                throw new Exception("Unable to create private identity directory");
+            }
+            File caKeyFile = new File(identityDir, "ca-key.pk8");
+            File leafKeyFile = new File(identityDir, "leaf-key.pk8");
+            File caCertFile = new File(identityDir, "ca-cert.der");
 
-            int ret = WolfClient.nativeLoadKeys(caKeyPkcs1Der, leafKeyPkcs1Der, leafKeyPkcs8Der);
+            if (!caKeyFile.isFile() || !leafKeyFile.isFile() || !caCertFile.isFile()) {
+                caKeyFile.delete();
+                leafKeyFile.delete();
+                caCertFile.delete();
+
+                java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("RSA");
+                generator.initialize(2048);
+                java.security.KeyPair caPair = generator.generateKeyPair();
+                java.security.KeyPair leafPair = generator.generateKeyPair();
+                byte[] newCaKey = caPair.getPrivate().getEncoded();
+                byte[] newLeafKey = leafPair.getPrivate().getEncoded();
+                byte[] newCaCert = WolfClient.nativeGenerateCaCertificate(newCaKey);
+                if (newCaCert == null || newCaCert.length == 0) {
+                    throw new Exception("Unable to generate this installation's CA certificate");
+                }
+                writePrivateFile(caKeyFile, newCaKey);
+                writePrivateFile(leafKeyFile, newLeafKey);
+                writePrivateFile(caCertFile, newCaCert);
+            }
+
+            byte[] caKeyPkcs8Der = readPrivateFile(caKeyFile);
+            byte[] leafKeyPkcs8Der = readPrivateFile(leafKeyFile);
+            caCertDer = readPrivateFile(caCertFile);
+
+            int ret = WolfClient.nativeLoadKeys(caKeyPkcs8Der, leafKeyPkcs8Der);
             if (ret != 0) {
-                throw new Exception("Failed to decode keys natively. Error code: " + ret);
+                throw new Exception("Failed to load installation-specific keys natively. Error code: " + ret);
             }
 
             PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(leafKeyPkcs8Der);
@@ -201,6 +228,57 @@ class MitmKeyStoreManager {
             }
         }
         return parts[parts.length - 2] + "." + parts[parts.length - 1];
+    }
+
+    private static void writePrivateFile(File target, byte[] data) throws Exception {
+        File temp = new File(target.getParentFile(), target.getName() + ".tmp");
+        FileOutputStream out = new FileOutputStream(temp);
+        try { out.write(data); out.flush(); } finally { out.close(); }
+        if (!temp.renameTo(target)) {
+            temp.delete();
+            throw new Exception("Unable to persist private identity material");
+        }
+        target.setReadable(false, false);
+        target.setWritable(false, false);
+        target.setExecutable(false, false);
+        target.setReadable(true, true);
+        target.setWritable(true, true);
+    }
+
+    private static byte[] readPrivateFile(File file) throws Exception {
+        FileInputStream in = new FileInputStream(file);
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            return out.toByteArray();
+        } finally { in.close(); }
+    }
+
+    byte[] getCaCertificatePemBytes() throws Exception {
+        String base64 = encodeBase64(caCertDer);
+        StringBuilder pem = new StringBuilder("-----BEGIN CERTIFICATE-----\n");
+        for (int i = 0; i < base64.length(); i += 64) {
+            pem.append(base64.substring(i, Math.min(i + 64, base64.length()))).append('\n');
+        }
+        pem.append("-----END CERTIFICATE-----\n");
+        return pem.toString().getBytes("US-ASCII");
+    }
+
+    private static String encodeBase64(byte[] data) {
+        final char[] alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray();
+        StringBuilder out = new StringBuilder(((data.length + 2) / 3) * 4);
+        for (int i = 0; i < data.length; i += 3) {
+            int a = data[i] & 255;
+            int b = i + 1 < data.length ? data[i + 1] & 255 : 0;
+            int c = i + 2 < data.length ? data[i + 2] & 255 : 0;
+            out.append(alphabet[a >>> 2]);
+            out.append(alphabet[((a & 3) << 4) | (b >>> 4)]);
+            out.append(i + 1 < data.length ? alphabet[((b & 15) << 2) | (c >>> 6)] : '=');
+            out.append(i + 2 < data.length ? alphabet[c & 63] : '=');
+        }
+        return out.toString();
     }
 
     private byte[] readAsset(Context context, String name) throws Exception {
@@ -347,9 +425,7 @@ class MitmKeyStoreManager {
         if (SettingsActivity.SDK >= 14) {
             try {
                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
-                InputStream certInput = context.getAssets().open("ca_cert.der");
-                X509Certificate caCert = (X509Certificate) cf.generateCertificate(certInput);
-                certInput.close();
+                X509Certificate caCert = getInstance().getCaCertificate();
 
                 String hash = getSubjectHashOld(caCert);
                 if (hash == null) {
@@ -367,7 +443,7 @@ class MitmKeyStoreManager {
                 editor.commit();
                 SettingsBackup.backup(context);
 
-                byte[] pemBytes = getInstance().readAsset(context, "ca_cert.pem");
+                byte[] pemBytes = getInstance().getCaCertificatePemBytes();
 
                 File tempPemFile = new File(context.getFilesDir(), hash + ".0.temp");
                 FileOutputStream fos = new FileOutputStream(tempPemFile);
@@ -435,9 +511,7 @@ class MitmKeyStoreManager {
                 }
 
                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
-                InputStream certInput = context.getAssets().open("ca_cert.der");
-                X509Certificate caCert = (X509Certificate) cf.generateCertificate(certInput);
-                certInput.close();
+                X509Certificate caCert = getInstance().getCaCertificate();
 
                 keystore.setCertificateEntry("wolfius", caCert);
 

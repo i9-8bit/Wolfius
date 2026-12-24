@@ -58,6 +58,10 @@ def main():
             "Generated CA certificate/key loading path is incomplete")
     require("getCaCertificatePemBytes()" in manager,
             "Root CA installation does not use the generated certificate")
+    require("removeLegacyCertificateFromKeyStore(keystore, context, cf)" in manager,
+            "Pre-Android-4 BKS migration does not remove the exact legacy shared CA")
+    require("MessageDigest.isEqual(installed.getEncoded(), legacyCertificate.getEncoded())" in manager,
+            "Legacy CA migration is not restricted to exact certificate matches")
     require('android:allowBackup="false"' in manifest,
             "Android app-data backup is enabled")
 

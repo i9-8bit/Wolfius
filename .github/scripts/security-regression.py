@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Static security regression checks for the Wolfius Android proxy.
+
+These checks complement (not replace) runtime TLS interoperability tests.
+"""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+
+def read(path):
+    p = ROOT / path
+    if not p.is_file():
+        raise AssertionError("Required source file is missing: " + path)
+    return p.read_text(encoding="utf-8", errors="replace")
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+def main():
+    native = read("app/src/main/jni/wolfssl_bridge.c")
+    client = read("app/src/main/java/io/github/gohoski/wolfius/WolfClient.java")
+    manager = read("app/src/main/java/io/github/gohoski/wolfius/MitmKeyStoreManager.java")
+    manifest = read("app/src/main/AndroidManifest.xml")
+    activity = read("app/src/main/java/io/github/gohoski/wolfius/MainActivity.java")
+    assets = ROOT / "app/src/main/assets"
+
+    # A private signing key must never be shipped in an APK asset.
+    private_key_assets = []
+    if assets.exists():
+        for path in assets.rglob("*"):
+            if path.is_file() and ("key" in path.name.lower() or "private" in path.name.lower()):
+                private_key_assets.append(str(path.relative_to(ROOT)))
+    require(not private_key_assets,
+            "Private-key-looking assets are still packaged: " + ", ".join(private_key_assets))
+
+    # Outbound TLS must authenticate both the certificate chain and peer identity.
+    require("WOLFSSL_VERIFY_NONE" not in native,
+            "Trust-all wolfSSL verification mode reappeared")
+    require("wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER" in native,
+            "Native TLS context is not configured for peer verification")
+    require("wolfSSL_CTX_load_verify_buffer" in native,
+            "Native upstream CA trust bundle loader is missing")
+    require("wolfSSL_check_domain_name(ssl, host)" in native,
+            "DNS hostname verification is missing")
+    require("wolfSSL_check_ip_address(ssl, host)" in native,
+            "IP address verification is missing")
+    require("wolfSSL_UseSNI(ssl, WOLFSSL_SNI_HOST_NAME" in native,
+            "SNI setup is missing")
+
+    # Each install owns its identity, stored under app-private files.
+    require('new File(context.getFilesDir(), "wolfius-identity")' in manager,
+            "Identity is not stored under app-private storage")
+    require('KeyPairGenerator.getInstance("RSA")' in manager,
+            "Per-installation RSA key generation is missing")
+    require("nativeGenerateCaCertificate" in manager and "nativeLoadKeys" in manager,
+            "Generated CA certificate/key loading path is incomplete")
+    require("getCaCertificatePemBytes()" in manager,
+            "Root CA installation does not use the generated certificate")
+    require('android:allowBackup="false"' in manifest,
+            "Android app-data backup is enabled")
+
+    # The app-wide trust-all hostname override must not return.
+    require("setDefaultHostnameVerifier" not in activity,
+            "App-wide hostname-verification override reappeared")
+    require("return true;" not in activity,
+            "Suspicious unconditional-success return found in MainActivity")
+
+    # JNI declarations and registration must stay in sync.
+    require("nativeGenerateCaCertificate(byte[] caKeyPkcs8Der)" in client,
+            "Java declaration for generated CA certificate is missing")
+    require("nativeLoadKeys(byte[] caKeyPkcs8Der, byte[] leafKeyPkcs8Der)" in client,
+            "Java declaration for generated identity loading is missing")
+    require('"nativeGenerateCaCertificate", "([B)[B"' in native,
+            "JNI registration for CA certificate generation is missing")
+    require('"nativeLoadKeys", "([B[B)I"' in native,
+            "JNI registration for identity loading is missing")
+
+    print("Wolfius static security regression checks passed.")
+
+if __name__ == "__main__":
+    try:
+        main()
+    except AssertionError as exc:
+        print("SECURITY REGRESSION: " + str(exc), file=sys.stderr)
+        sys.exit(1)

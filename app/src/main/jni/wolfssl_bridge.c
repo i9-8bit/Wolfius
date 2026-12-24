@@ -341,6 +341,35 @@ cleanup:
     return result;
 }
 
+JNIEXPORT jint JNICALL
+Java_io_github_gohoski_wolfius_WolfClient_nativeLoadTrustStore(
+    JNIEnv *env, jclass clazz, jlong ctxPtr, jbyteArray pemArray) {
+    WOLFSSL_CTX* ctx = (WOLFSSL_CTX*)(unsigned long)ctxPtr;
+    if (ctx == NULL || pemArray == NULL) return BAD_FUNC_ARG;
+
+    jbyte* pemBytes = (*env)->GetByteArrayElements(env, pemArray, NULL);
+    if (pemBytes == NULL) return MEMORY_E;
+    jsize pemLen = (*env)->GetArrayLength(env, pemArray);
+    if (pemLen <= 0) {
+        (*env)->ReleaseByteArrayElements(env, pemArray, pemBytes, JNI_ABORT);
+        return BAD_FUNC_ARG;
+    }
+
+    int ret = wolfSSL_CTX_load_verify_buffer(
+        ctx, (const unsigned char*)pemBytes, (long)pemLen, WOLFSSL_FILETYPE_PEM);
+    (*env)->ReleaseByteArrayElements(env, pemArray, pemBytes, JNI_ABORT);
+
+    if (ret != WOLFSSL_SUCCESS) {
+        LOGE("Failed to load upstream CA bundle: %d", ret);
+        return ret;
+    }
+
+    wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
+    wolfSSL_CTX_set_verify_depth(ctx, 9);
+    LOGI("Loaded upstream CA bundle and enabled peer verification");
+    return WOLFSSL_SUCCESS;
+}
+
 JNIEXPORT jlong JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeCreateContext
   (JNIEnv *env, jclass clazz) {
     WOLFSSL_CTX* ctx = wolfSSL_CTX_new(wolfSSLv23_client_method());
@@ -381,20 +410,35 @@ JNIEXPORT jlong JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeCreateSS
     wolfSSL_set_fd(ssl, fd);
 
     const char *host = (*env)->GetStringUTFChars(env, hostStr, 0);
-    if (host != NULL) {
-        // Only append SNI if the host string is a domain name (contains non-numeric/non-dot characters)
-        int is_ip = 1;
-        int len = strlen(host);
-        for (int i = 0; i < len; i++) {
-            if (!((host[i] >= '0' && host[i] <= '9') || host[i] == '.' || host[i] == ':')) {
-                is_ip = 0;
-                break;
-            }
+    if (host == NULL) {
+        wolfSSL_free(ssl);
+        return 0;
+    }
+
+    struct in_addr ipv4;
+    struct in6_addr ipv6;
+    int is_ip = (inet_pton(AF_INET, host, &ipv4) == 1) ||
+                (inet_pton(AF_INET6, host, &ipv6) == 1);
+    int verifyNameRet;
+
+    if (is_ip) {
+        verifyNameRet = wolfSSL_check_ip_address(ssl, host);
+    } else {
+        int hostLen = (int)strlen(host);
+        if (hostLen <= 0 || hostLen > 253 ||
+            wolfSSL_UseSNI(ssl, WOLFSSL_SNI_HOST_NAME, host, (unsigned short)hostLen) != WOLFSSL_SUCCESS) {
+            (*env)->ReleaseStringUTFChars(env, hostStr, host);
+            wolfSSL_free(ssl);
+            return 0;
         }
-        if (!is_ip) {
-            wolfSSL_UseSNI(ssl, WOLFSSL_SNI_HOST_NAME, host, (unsigned short)len);
-        }
-        (*env)->ReleaseStringUTFChars(env, hostStr, host);
+        verifyNameRet = wolfSSL_check_domain_name(ssl, host);
+    }
+
+    (*env)->ReleaseStringUTFChars(env, hostStr, host);
+    if (verifyNameRet != WOLFSSL_SUCCESS) {
+        LOGE("Failed to configure upstream hostname verification");
+        wolfSSL_free(ssl);
+        return 0;
     }
 
     return (jlong)(unsigned long)ssl;
@@ -567,6 +611,7 @@ JNIEXPORT jint JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeAccept
 
 static const JNINativeMethod gMethods[] = {
     { "nativeCreateContext", "()J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateContext },
+    { "nativeLoadTrustStore", "(J[B)I", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeLoadTrustStore },
     { "nativeCreateSSL", "(JILjava/lang/String;)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateSSL },
     { "nativeCreateServerContext", "(Ljava/lang/String;[BI)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext },
     { "nativeCreateServerSSLFromContext", "(IJ)J", (void*)Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerSSLFromContext },

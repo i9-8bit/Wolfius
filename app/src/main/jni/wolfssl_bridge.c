@@ -189,25 +189,30 @@ cleanup_locked:
 JNIEXPORT jbyteArray JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert(
     JNIEnv *env, jclass clazz, jstring hostStr, jbyteArray caCertArray, jint sigType) {
-
-    const char *host;
-    jbyte* caCertBytes;
+    const char *host = NULL;
+    jbyte *caCertBytes = NULL;
     jsize caCertLen;
-    jbyteArray result;
+    jbyteArray result = NULL;
     Cert cert;
     byte derBuffer[4096];
     WC_RNG rng;
-    int certSz;
-    int ret;
+    int certSz = -1;
+    int rngInitialized = 0;
 
-    if (!gKeysInitialized) {
-        return NULL;
-    }
-
-    host = (*env)->GetStringUTFChars(env, hostStr, 0);
-    caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
+    if (hostStr == NULL || caCertArray == NULL) return NULL;
+    host = (*env)->GetStringUTFChars(env, hostStr, NULL);
+    if (host == NULL) return NULL;
+    if (host[0] == '\0' || strlen(host) > 253) goto cleanup;
     caCertLen = (*env)->GetArrayLength(env, caCertArray);
-    result = NULL;
+    if (caCertLen <= 0 || caCertLen > 65536) goto cleanup;
+    caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
+    if (caCertBytes == NULL) goto cleanup;
+
+    pthread_mutex_lock(&gCertGenMutex);
+    if (!gKeysInitialized) {
+        pthread_mutex_unlock(&gCertGenMutex);
+        goto cleanup;
+    }
 
     wc_InitCert(&cert);
     strncpy(cert.subject.commonName, host, CTC_NAME_SIZE - 1);
@@ -215,46 +220,48 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateMitmCert(
     cert.isCA = 0;
     cert.sigType = (sigType == 1) ? CTC_SHA256wRSA : CTC_SHAwRSA;
 
-    ret = wc_InitRng(&rng);
-    if (ret != 0) goto cleanup;
-
-    wc_RNG_GenerateBlock(&rng, cert.serial, 4);
+    if (wc_InitRng(&rng) != 0) {
+        pthread_mutex_unlock(&gCertGenMutex);
+        goto cleanup;
+    }
+    rngInitialized = 1;
+    if (wc_RNG_GenerateBlock(&rng, cert.serial, 4) != 0) {
+        wc_FreeRng(&rng);
+        rngInitialized = 0;
+        pthread_mutex_unlock(&gCertGenMutex);
+        goto cleanup;
+    }
     cert.serial[0] &= 0x7F;
     if (cert.serial[0] == 0x00) cert.serial[0] = 0x01;
     cert.serialSz = 4;
-
     set_cert_alt_names(&cert, host);
 
-    pthread_mutex_lock(&gCertGenMutex);
-
-    ret = wc_SetIssuerBuffer(&cert, (const byte*)caCertBytes, caCertLen);
-    if (ret != 0) {
-        pthread_mutex_unlock(&gCertGenMutex);
+    if (wc_SetIssuerBuffer(&cert, (const byte*)caCertBytes, caCertLen) != 0) {
         wc_FreeRng(&rng);
+        rngInitialized = 0;
+        pthread_mutex_unlock(&gCertGenMutex);
         goto cleanup;
     }
-
     certSz = wc_MakeCert(&cert, derBuffer, sizeof(derBuffer), &gLeafKey, NULL, &rng);
-    if (certSz < 0) {
-        pthread_mutex_unlock(&gCertGenMutex);
-        wc_FreeRng(&rng);
-        goto cleanup;
+    if (certSz > 0) {
+        certSz = wc_SignCert(cert.bodySz, cert.sigType, derBuffer, sizeof(derBuffer),
+            &gCaKey, NULL, &rng);
     }
-
-    certSz = wc_SignCert(cert.bodySz, cert.sigType, derBuffer, sizeof(derBuffer), &gCaKey, NULL, &rng);
-
-    pthread_mutex_unlock(&gCertGenMutex);
     wc_FreeRng(&rng);
+    rngInitialized = 0;
+    pthread_mutex_unlock(&gCertGenMutex);
 
-    if (certSz < 0) goto cleanup;
-
+    if (certSz <= 0) goto cleanup;
     result = (*env)->NewByteArray(env, certSz);
-    (*env)->SetByteArrayRegion(env, result, 0, certSz, (jbyte*)derBuffer);
+    if (result != NULL) {
+        (*env)->SetByteArrayRegion(env, result, 0, certSz, (jbyte*)derBuffer);
+        if ((*env)->ExceptionCheck(env)) result = NULL;
+    }
 
 cleanup:
-    if (caCertBytes) (*env)->ReleaseByteArrayElements(env, caCertArray, caCertBytes, JNI_ABORT);
-    if (host) (*env)->ReleaseStringUTFChars(env, hostStr, host);
-
+    if (rngInitialized) wc_FreeRng(&rng);
+    if (caCertBytes != NULL) (*env)->ReleaseByteArrayElements(env, caCertArray, caCertBytes, JNI_ABORT);
+    if (host != NULL) (*env)->ReleaseStringUTFChars(env, hostStr, host);
     return result;
 }
 
@@ -430,15 +437,23 @@ JNIEXPORT jlong JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
     JNIEnv *env, jclass clazz, jstring hostStr, jbyteArray caCertArray, jint sigType) {
 
-    const char *host = hostStr ? (*env)->GetStringUTFChars(env, hostStr, 0) : "unknown";
-    jbyte* caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
-    jsize caCertLen = (*env)->GetArrayLength(env, caCertArray);
+    const char *host = NULL;
+    jbyte* caCertBytes = NULL;
+    jsize caCertLen = 0;
 
     Cert cert;
     byte derBuffer[4096];
     WC_RNG rng;
     int certSz = -1;
     int ret;
+
+    if (hostStr == NULL || caCertArray == NULL) return 0;
+    host = (*env)->GetStringUTFChars(env, hostStr, NULL);
+    if (host == NULL) return 0;
+    caCertLen = (*env)->GetArrayLength(env, caCertArray);
+    if (caCertLen <= 0 || caCertLen > 65536) goto error;
+    caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
+    if (caCertBytes == NULL) goto error;
 
     if (!gKeysInitialized || !gLeafKeyDer) {
         LOGE("Keys or PKCS#8 buffer not initialized!!");
@@ -533,7 +548,10 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerSSLFromContext(
     WOLFSSL* ssl = wolfSSL_new(ctx);
     if (ssl == NULL) return 0;
 
-    wolfSSL_set_fd(ssl, fd);
+    if (fd < 0 || wolfSSL_set_fd(ssl, fd) != WOLFSSL_SUCCESS) {
+        wolfSSL_free(ssl);
+        return 0;
+    }
     return (jlong)(unsigned long)ssl;
 }
 

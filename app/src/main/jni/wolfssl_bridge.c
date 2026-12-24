@@ -17,6 +17,7 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "WolfiusBridge", __VA_ARGS__)
 
 #include <stdio.h>
+#include <stdlib.h>
 
 static void set_cert_alt_names(Cert* cert, const char* host) {
 #ifdef WOLFSSL_ALT_NAMES
@@ -101,6 +102,167 @@ static void android_wolfssl_log_cb(const int logLevel, const char* const logMess
 #ifndef SO_ORIGINAL_DST
 #define SO_ORIGINAL_DST 80
 #endif
+static byte* gLeafKeyDer = NULL;
+static int gLeafKeyDerLen = 0;
+
+JNIEXPORT jint JNICALL
+Java_io_github_gohoski_wolfius_WolfClient_nativePeekFirstByte(JNIEnv *env, jclass clazz, jint fd) {
+    unsigned char buf[1];
+    ssize_t received = recv(fd, buf, 1, MSG_PEEK);
+    if (received <= 0) {
+        return -1;
+    }
+    return (jint)buf[0];
+}
+
+JNIEXPORT jstring JNICALL
+Java_io_github_gohoski_wolfius_WolfClient_nativePeekAndParseSNI(JNIEnv *env, jclass clazz, jint fd) {
+    unsigned char buf[2048];
+    ssize_t received = recv(fd, buf, sizeof(buf), MSG_PEEK);
+    if (received < 5) {
+        return NULL;
+    }
+
+    int pos = 0;
+    unsigned char record_type = buf[pos++];
+    if (record_type != 0x16) return NULL;
+
+    pos += 2; // skip version
+    unsigned int record_len = (buf[pos] << 8) | buf[pos+1];
+    pos += 2;
+
+    if (received < pos + 4) return NULL;
+    unsigned char handshake_type = buf[pos++];
+    if (handshake_type != 0x01) return NULL;
+
+    pos += 3;  // skip handshake length
+    pos += 2;  // skip client version
+    pos += 32; // skip random bytes
+
+    if (pos >= received) return NULL;
+    unsigned char session_id_len = buf[pos++];
+    pos += session_id_len;
+
+    if (pos + 2 > received) return NULL;
+    unsigned int cipher_suites_len = (buf[pos] << 8) | buf[pos+1];
+    pos += 2 + cipher_suites_len;
+
+    if (pos >= received) return NULL;
+    unsigned char compression_len = buf[pos++];
+    pos += compression_len;
+
+    if (pos + 2 > received) return NULL;
+    unsigned int extensions_len = (buf[pos] << 8) | buf[pos+1];
+    pos += 2;
+
+    int extensions_end = pos + extensions_len;
+    if (extensions_end > received) {
+        extensions_end = received;
+    }
+
+    while (pos + 4 <= extensions_end) {
+        unsigned int ext_type = (buf[pos] << 8) | buf[pos+1];
+        unsigned int ext_len = (buf[pos+2] << 8) | buf[pos+3];
+        pos += 4;
+
+        int next_ext_pos = pos + ext_len;
+        if (ext_type == 0x0000) {
+            if (pos + 2 > extensions_end) return NULL;
+            pos += 2; // Skip server list length
+            while (pos + 3 <= next_ext_pos && pos + 3 <= extensions_end) {
+                unsigned char name_type = buf[pos++];
+                unsigned int name_len = (buf[pos] << 8) | buf[pos+1];
+                pos += 2;
+                if (name_type == 0x00) { // host_name
+                    if (pos + name_len <= extensions_end) {
+                        char host[256];
+                        if (name_len >= sizeof(host)) {
+                            name_len = sizeof(host) - 1;
+                        }
+                        memcpy(host, buf + pos, name_len);
+                        host[name_len] = '\0';
+                        return (*env)->NewStringUTF(env, host);
+                    }
+                }
+                pos += name_len;
+            }
+        }
+        pos = next_ext_pos;
+    }
+    return NULL;
+}
+
+JNIEXPORT jstring JNICALL
+Java_io_github_gohoski_wolfius_WolfClient_nativeGetOriginalDst(JNIEnv *env, jclass clazz, jint fd) {
+    struct sockaddr_in destaddr;
+    socklen_t destlen = sizeof(destaddr);
+
+    int status = getsockopt(fd, IPPROTO_IP, SO_ORIGINAL_DST, (struct sockaddr *)&destaddr, &destlen);
+    if (status == 0) {
+        char ipStr[64];
+        unsigned char *ip = (unsigned char *)&destaddr.sin_addr.s_addr;
+        unsigned short port = ntohs(destaddr.sin_port);
+        sprintf(ipStr, "%d.%d.%d.%d:%d", ip[0], ip[1], ip[2], ip[3], port);
+        return (*env)->NewStringUTF(env, ipStr);
+    }
+    return NULL;
+}
+
+static byte* gLeafKeyDer = NULL;
+static int gLeafKeyDerLen = 0;
+
+JNIEXPORT jbyteArray JNICALL
+Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateCaCertificate(
+    JNIEnv *env, jclass clazz, jbyteArray caKeyPkcs8Array) {
+    if (caKeyPkcs8Array == NULL) return NULL;
+    jbyte* keyBytes = (*env)->GetByteArrayElements(env, caKeyPkcs8Array, NULL);
+    if (keyBytes == NULL) return NULL;
+    word32 keyIdx = 0;
+    int keyLen = wc_GetPkcs8TraditionalOffset((byte*)keyBytes, &keyIdx,
+        (word32)(*env)->GetArrayLength(env, caKeyPkcs8Array));
+    RsaKey caKey;
+    WC_RNG rng;
+    Cert cert;
+    byte der[4096];
+    int certLen = -1;
+    jbyteArray result = NULL;
+    int keyInitialized = 0;
+    int rngInitialized = 0;
+
+    if (keyLen < 0) goto done;
+    wc_InitRsaKey(&caKey, NULL);
+    keyInitialized = 1;
+    {
+        word32 derIdx = 0;
+        int ret = wc_RsaPrivateKeyDecode((byte*)keyBytes + keyIdx, &derIdx, &caKey, (word32)keyLen);
+        if (ret != 0) goto done;
+    }
+    if (wc_InitRng(&rng) != 0) goto done;
+    rngInitialized = 1;
+    wc_InitCert(&cert);
+    strncpy(cert.subject.commonName, "Wolfius Local Interception CA", CTC_NAME_SIZE - 1);
+    cert.subject.commonName[CTC_NAME_SIZE - 1] = '\0';
+    cert.isCA = 1;
+    cert.pathLen = 0;
+    cert.daysValid = 3650;
+    cert.selfSigned = 1;
+    cert.sigType = CTC_SHA256wRSA;
+    if (wc_RNG_GenerateBlock(&rng, cert.serial, 16) != 0) goto done;
+    cert.serial[0] &= 0x7f;
+    if (cert.serial[0] == 0) cert.serial[0] = 1;
+    cert.serialSz = 16;
+    certLen = wc_MakeSelfCert(&cert, der, sizeof(der), &caKey, &rng);
+    if (certLen <= 0) goto done;
+    result = (*env)->NewByteArray(env, certLen);
+    if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, certLen, (jbyte*)der);
+
+done:
+    if (rngInitialized) wc_FreeRng(&rng);
+    if (keyInitialized) wc_FreeRsaKey(&caKey);
+    (*env)->ReleaseByteArrayElements(env, caKeyPkcs8Array, keyBytes, JNI_ABORT);
+    return result;
+}
+
 JNIEXPORT jint JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeLoadKeys(
     JNIEnv *env, jclass clazz, jbyteArray caKeyArray, jbyteArray leafKeyPkcs8Array) {

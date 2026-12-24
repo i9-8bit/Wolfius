@@ -450,6 +450,10 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
     if (hostStr == NULL || caCertArray == NULL) return 0;
     host = (*env)->GetStringUTFChars(env, hostStr, NULL);
     if (host == NULL) return 0;
+    if (host[0] == '\0' || strlen(host) > 253) {
+        (*env)->ReleaseStringUTFChars(env, hostStr, host);
+        return 0;
+    }
     caCertLen = (*env)->GetArrayLength(env, caCertArray);
     if (caCertLen <= 0 || caCertLen > 65536) goto error;
     caCertBytes = (*env)->GetByteArrayElements(env, caCertArray, NULL);
@@ -472,7 +476,10 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
         goto error;
     }
 
-    wc_RNG_GenerateBlock(&rng, cert.serial, 4);
+    if (wc_RNG_GenerateBlock(&rng, cert.serial, 4) != 0) {
+        wc_FreeRng(&rng);
+        goto error;
+    }
     cert.serial[0] &= 0x7F;
     if (cert.serial[0] == 0x00) cert.serial[0] = 0x01;
     cert.serialSz = 4;
@@ -528,7 +535,7 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeCreateServerContext(
     }
 
     (*env)->ReleaseByteArrayElements(env, caCertArray, caCertBytes, JNI_ABORT);
-    if (hostStr) (*env)->ReleaseStringUTFChars(env, hostStr, host);
+    if (host != NULL) (*env)->ReleaseStringUTFChars(env, hostStr, host);
 
     return (jlong)(unsigned long)local_ctx;
 

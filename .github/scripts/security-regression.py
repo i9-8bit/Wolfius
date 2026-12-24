@@ -56,6 +56,12 @@ def main():
             "Native identity loader is missing key input size limits")
     require("caKeyArray == NULL || leafKeyPkcs8Array == NULL" in native,
             "Native identity loader does not reject null JNI key arrays")
+    require("keyArrayLen > 16384" in native,
+            "Native CA certificate generation is missing its private-key input limit")
+    require("initRet = wc_InitRsaKey(&caKey, NULL)" in native,
+            "Native CA certificate generation does not check RSA key initialization")
+    require("pemLen > 2 * 1024 * 1024" in native,
+            "Native upstream trust-bundle loader is missing its size limit")
     require("off > arrayLen || len > arrayLen - off" in native,
             "Native read/write methods do not validate Java byte-array bounds")
     require("ssl == NULL || array == NULL" in native,

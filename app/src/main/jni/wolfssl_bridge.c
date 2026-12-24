@@ -428,7 +428,8 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeLoadTrustStore(
     wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
     wolfSSL_CTX_set_verify_depth(ctx, 9);
     LOGI("Loaded upstream CA bundle and enabled peer verification");
-    return WOLFSSL_SUCCESS;
+    /* Java treats zero as success for this JNI initialization method. */
+    return 0;
 }
 
 JNIEXPORT jlong JNICALL Java_io_github_gohoski_wolfius_WolfClient_nativeCreateContext

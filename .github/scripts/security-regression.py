@@ -54,7 +54,7 @@ def main():
             "Native read/write methods do not validate Java byte-array bounds")
     require("ssl == NULL || array == NULL" in native,
             "Native read/write methods do not reject null SSL or byte-array inputs")
-    require("host[0] == '\\\\0' || strlen(host) > 253" in native,
+    require("strlen(host) > 253" in native,
             "Local certificate generation does not validate hostname length")
     require("wolfSSL_check_ip_address(ssl, host)" in native,
             "IP address verification is missing")

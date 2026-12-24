@@ -184,8 +184,6 @@ Java_io_github_gohoski_wolfius_WolfClient_nativeGetOriginalDst(JNIEnv *env, jcla
     return NULL;
 }
 
-static byte* gLeafKeyDer = NULL;
-static int gLeafKeyDerLen = 0;
 
 JNIEXPORT jbyteArray JNICALL
 Java_io_github_gohoski_wolfius_WolfClient_nativeGenerateCaCertificate(

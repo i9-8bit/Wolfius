@@ -73,6 +73,12 @@ class MitmKeyStoreManager {
 
     private MitmKeyStoreManager(Context context) throws Exception {
         try {
+            byte[] upstreamTrustBundle = readAsset(context, "upstream-ca-bundle.pem");
+            int trustResult = WolfClient.nativeLoadTrustStore(WolfClient.globalCtxPtr, upstreamTrustBundle);
+            if (trustResult != 0) {
+                throw new Exception("Failed to load upstream CA trust bundle. Error code: " + trustResult);
+            }
+
             caCertDer = readAsset(context, "ca_cert.der");
             byte[] caKeyPkcs1Der = readAsset(context, "ca_key_pkcs1.der");
             byte[] leafKeyPkcs1Der = readAsset(context, "leaf_key_pkcs1.der");

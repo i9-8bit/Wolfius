@@ -66,6 +66,14 @@ def main():
             "Identity is not stored under app-private storage")
     require('KeyPairGenerator.getInstance("RSA")' in manager,
             "Per-installation RSA key generation is missing")
+    require("caCertificate.getBasicConstraints() < 0" in manager,
+            "Persisted CA certificate is not checked for CA capability")
+    require("identityCheck.verify(identityProof)" in manager,
+            "Persisted CA private key is not checked against its certificate")
+    require("out.getFD().sync()" in manager,
+            "Persisted identity writes are not synced before atomic rename")
+    require("file.length() > 16384" in manager,
+            "Persisted identity reads are missing a size limit")
     require("nativeGenerateCaCertificate" in manager and "nativeLoadKeys" in manager,
             "Generated CA certificate/key loading path is incomplete")
     require("getCaCertificatePemBytes()" in manager,

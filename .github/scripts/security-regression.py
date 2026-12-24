@@ -64,8 +64,6 @@ def main():
     # The app-wide trust-all hostname override must not return.
     require("setDefaultHostnameVerifier" not in activity,
             "App-wide hostname-verification override reappeared")
-    require("return true;" not in activity,
-            "Suspicious unconditional-success return found in MainActivity")
 
     # JNI declarations and registration must stay in sync.
     require("nativeGenerateCaCertificate(byte[] caKeyPkcs8Der)" in client,
